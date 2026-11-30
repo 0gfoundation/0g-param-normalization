@@ -141,8 +141,11 @@ The data is JSON (`rules/builtin.json` is compiled in):
   family defaults included: a bundle repeats the families it needs). It must
   validate, name the store's `env` (ASCII case aside; a
   staging bundle never loads on mainnet), carry a higher `version` than the
-  bundle loaded before it and be at least `MinVersion`; on any failure the
-  rules in force stay. The built-in rules (`"env": "any"`) take no part in the
+  bundle loaded before it (the bundle in force delivered again, same version
+  and same bytes, is a no-op success) and be at least `MinVersion`; on any
+  failure the rules in force stay. `Loaded()` tells whether any bundle has
+  been loaded since the store was made, so a caller can refuse to enforce
+  before the first delivery. The built-in rules (`"env": "any"`) take no part in the
   version check, so a library upgrade never locks out signed bundles, and are
   not served when their version is below `MinVersion`: the store then serves
   nothing (every value unknown) until a bundle at the floor arrives, so a
@@ -193,7 +196,15 @@ translated or dropped there, without changing the body:
   request sent none, must leave `AnswerRoom` (1024) tokens above a thinking
   budget that reaches that row's upstream; a row that cannot is avoided.
 - When no row can serve the request, `Plan` returns `*RejectError`
-  (`unsupported_parameter`, D11) naming the value that blocked.
+  (`unsupported_parameter`, D11) naming the value that blocked. A row whose
+  key cannot name rules (`RowKey.Valid` false: an identity rule data does not
+  accept, an empty model, text outside visible ASCII) is `RowPlan.InvalidKey`
+  and never servable; when every candidate is such a row, `Plan` returns
+  `ErrNoValidRows` instead (nothing was judged: not a 400).
+- A decision names a parameter, not always where the body carries it:
+  `BodyFields(ep, param)` gives the fields to drop or rewrite, and says what
+  to keep where fields overlap (Anthropic `tool_choice` holds
+  `disable_parallel_tool_use`).
 
 A router in dry-run mode records the plan and routes as before.
 

@@ -1905,7 +1905,12 @@ func TestRowKeyValid(t *testing.T) {
 		{RowKey{Identity: "ali yun", Model: "m"}, false},
 		{RowKey{Identity: "a", Model: "m x"}, false},
 		{RowKey{Identity: "a", Model: "m", Address: "0xé"}, false},
-		{RowKey{Identity: "Kimi", Model: "m"}, false}, // Kelvin sign
+		{RowKey{Identity: "aliyun/bailian", Model: "m"}, false}, // visible ASCII, but no rule can name it
+		{RowKey{Identity: "a:b", Model: "m"}, false},
+		{RowKey{Identity: "*", Model: "m"}, false},
+		{RowKey{Identity: "a.b_c-1", Model: "m"}, true},
+		{RowKey{Identity: "a", Model: "m/x:1", Address: "not-hex"}, true}, // models are visible ASCII; an unnameable address keeps identity rules
+		{RowKey{Identity: "Kimi", Model: "m"}, false},                     // Kelvin sign
 	} {
 		if got := c.k.Valid(); got != c.want {
 			t.Errorf("%+v: Valid %v, want %v", c.k, got, c.want)

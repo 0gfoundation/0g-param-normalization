@@ -14,7 +14,9 @@ import (
 
 // Value is one parameter value a request carries, in the catalog's terms: the
 // parameter's name (dotted for a container member) and its value class. The
-// name is not always where the body carries it: see BodyFields.
+// name is not always where the body carries it: see BodyFields (a
+// ClassUnknown value read from a case variant, such as Temperature, sits
+// under that spelling).
 // Number holds the value when it is a whole number (HasNumber); Plan reads it
 // for the output cap and thinking budgets only.
 type Value struct {
@@ -25,11 +27,20 @@ type Value struct {
 }
 
 // BodyFields returns the body fields, as dotted paths from the top level,
-// that a request on endpoint ep sends parameter param in. A caller acting on
-// a Drop or Rewrite decision acts on each one present. Almost always that is
-// the parameter's own name; on /v1/messages, parallel_tool_calls is also read
-// from Anthropic's tool_choice.disable_parallel_tool_use (true there is
-// parallel_tool_calls false), and both spellings fold into one Value.
+// that a request on endpoint ep sends parameter param in, for a value of a
+// known class (a ClassUnknown value is always avoided, and a case variant
+// sits under its own spelling). Almost always that is the parameter's own
+// name; on /v1/messages, parallel_tool_calls is also read from Anthropic's
+// tool_choice.disable_parallel_tool_use (true there is parallel_tool_calls
+// false), and both spellings fold into one Value.
+//
+// Fields can overlap: on /v1/messages, tool_choice holds
+// disable_parallel_tool_use, the parallel_tool_calls value. A caller acting
+// on a decision must not remove a field that holds another value it
+// forwards: the more specific decision wins. Dropping tool_choice "auto" (no
+// different from not sending it) while parallel_tool_calls is forwarded
+// keeps the tool_choice object; dropping parallel_tool_calls removes only
+// tool_choice.disable_parallel_tool_use.
 func BodyFields(ep Endpoint, param string) []string {
 	if ep == EndpointMessages && param == "parallel_tool_calls" {
 		return []string{"parallel_tool_calls", "tool_choice.disable_parallel_tool_use"}
