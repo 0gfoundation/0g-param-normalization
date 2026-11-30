@@ -2133,6 +2133,15 @@ func TestPlanRefusedToolChoiceHolder(t *testing.T) {
 	if err != nil || !p.Rows[0].Servable {
 		t.Fatalf("chat: err %v %+v", err, p.Rows[0].Decisions)
 	}
+	// parallel_tool_calls already avoided (a string, not a boolean): the row
+	// is unservable for that, and tool_choice stays a Drop.
+	bad := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto","disable_parallel_tool_use":"true"}}`)
+	p, _ = Plan(rs, bad, EndpointMessages, rows[:1], PlanOptions{})
+	for _, d := range p.Rows[0].Decisions {
+		if d.Param == "tool_choice" && d.Do != Drop {
+			t.Fatalf("tool_choice beside an avoided parallel_tool_calls: %v", d.Do)
+		}
+	}
 	// Without the member, refusing "auto" is a plain Drop.
 	plain := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto"}}`)
 	p, err = Plan(rs, plain, EndpointMessages, rows, PlanOptions{})

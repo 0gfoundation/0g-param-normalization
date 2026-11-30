@@ -438,7 +438,7 @@ func refusedHolder(rp *RowPlan) bool {
 	for i, d := range rp.Decisions {
 		if d.Param == "tool_choice" && d.Do == Drop && d.Status.Kind == StatusRejected {
 			rp.Decisions[i].Do = Avoid
-			rp.Decisions[i].Reason = "the row refuses it, and the tool_choice object also carries disable_parallel_tool_use, which is forwarded"
+			rp.Decisions[i].Reason = "the row refuses it, and parallel_tool_calls (which tool_choice may carry as disable_parallel_tool_use) is forwarded"
 			return true
 		}
 	}
