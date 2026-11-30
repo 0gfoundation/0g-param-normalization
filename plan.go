@@ -1,6 +1,7 @@
 package paramnorm
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,9 +14,13 @@ const (
 	// Forward: send the value as it is.
 	Forward Disposition = "forward"
 	// Rewrite: send it after the named translation (Decision.Translation), and
-	// notify the caller (D15).
+	// notify the caller (D15). The value sits in the body fields
+	// BodyFields(ep, Param) names, not always at Param.
 	Rewrite Disposition = "rewrite"
-	// Drop: remove it and notify (D7).
+	// Drop: remove it and notify (D7). Remove it from every body field
+	// BodyFields(ep, Param) names: a parameter may be read from a field of
+	// another name (Anthropic's tool_choice.disable_parallel_tool_use is
+	// parallel_tool_calls).
 	Drop Disposition = "drop"
 	// Avoid: the row cannot serve the request.
 	Avoid Disposition = "avoid"
@@ -53,8 +58,15 @@ type Decision struct {
 // RowPlan is one candidate row's plan for a request.
 type RowPlan struct {
 	Row RowKey
-	// Servable: no value avoids the row.
+	// Servable: no value avoids the row, and its key is valid.
 	Servable bool
+	// InvalidKey: the row's key cannot name rules (RowKey.Valid is false), so
+	// nothing can be said about what it serves. The row is not servable,
+	// whatever the request carries, and has no Decisions: an invalid key is
+	// bad input (an identity outside visible ASCII, which on-chain data can
+	// carry), not a row no rule covers yet, and must not read as one with
+	// no limits.
+	InvalidKey bool
 	// Decisions: one per value the request carries (Classification.Values),
 	// in that order, then any limits or unknown-field decisions Plan adds (so
 	// a (param, class) can appear twice: forwarded by its status, avoided by
@@ -173,8 +185,10 @@ func isOutputCap(param string) bool {
 // Plan decides, for each candidate row, whether it can serve a request body
 // sent on endpoint ep, and what is translated or dropped there. It does not
 // change the body. When no candidate can serve the request it returns the
-// plan and a *RejectError. Any other error is ErrNotObject (the body is not
-// one JSON object) or ErrEndpoint (ep is not chat, messages or responses).
+// plan and a *RejectError, or ErrNoValidRows when no candidate's key is valid
+// (RowKey.Valid; such rows are never servable, see RowPlan.InvalidKey). Any
+// other error is ErrNotObject (the body is not one JSON object) or
+// ErrEndpoint (ep is not chat, messages or responses).
 //
 // The output cap follows D10 across the candidates: rows whose cap is below
 // the request are avoided while another servable row fits it; when none fits,
@@ -257,6 +271,10 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 	}
 	fits := make([]capFit, len(rows))
 	for i, row := range rows {
+		if !row.Valid() {
+			res.Rows = append(res.Rows, RowPlan{Row: row, InvalidKey: true})
+			continue // fits[i] stays zero: never truncated, never "fits"
+		}
 		rr := rs.ForRow(row, ep)
 		rp := RowPlan{Row: row, Servable: true}
 		var rowBudget *Value
@@ -374,10 +392,19 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 		}
 	}
 	if len(res.Servable()) == 0 && len(rows) > 0 {
-		return res, rejectFor(res)
+		if rej := rejectFor(res); rej != nil {
+			return res, rej
+		}
+		return res, ErrNoValidRows
 	}
 	return res, nil
 }
+
+// ErrNoValidRows is returned by Plan, with the plan, when every candidate
+// row's key is invalid (RowKey.Valid): nothing was judged, so it is not the
+// request's fault (no RejectError, which is a 400). The caller answers as for
+// rows it cannot use.
+var ErrNoValidRows = errors.New("paramnorm: no candidate row has a valid key")
 
 // AnswerRoom is the room, in tokens above a thinking budget that reaches the
 // upstream, that a cap Plan chooses must leave for the answer: a truncated
@@ -393,13 +420,19 @@ func capDecision(v Value, reason string) Decision {
 	return Decision{Value: v, Category: CategoryTranslate, Do: Avoid, Reason: reason}
 }
 
-// rejectFor names the value that blocked: one every row avoids, else the
-// first row's first.
+// rejectFor names the value that blocked: one every row with a valid key
+// avoids, else the first such row's first. Rows with invalid keys judged
+// nothing and are left out; nil when there are no other rows.
 func rejectFor(res PlanResult) *RejectError {
 	count := map[[2]string]int{}
 	first := map[[2]string]Decision{}
 	var order [][2]string
+	valid := 0
 	for _, rp := range res.Rows {
+		if rp.InvalidKey {
+			continue
+		}
+		valid++
 		seen := map[[2]string]bool{}
 		for _, d := range rp.Decisions {
 			if d.Do != Avoid {
@@ -418,7 +451,7 @@ func rejectFor(res PlanResult) *RejectError {
 		}
 	}
 	for _, k := range order {
-		if count[k] == len(res.Rows) {
+		if count[k] == valid {
 			d := first[k]
 			return &RejectError{Param: d.Param, Class: d.Class, Reason: d.Reason}
 		}
@@ -426,6 +459,9 @@ func rejectFor(res PlanResult) *RejectError {
 	if len(order) > 0 {
 		d := first[order[0]]
 		return &RejectError{Param: d.Param, Class: d.Class, Reason: d.Reason}
+	}
+	if valid == 0 {
+		return nil
 	}
 	return &RejectError{Reason: "no candidate rows"}
 }

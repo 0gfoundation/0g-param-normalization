@@ -167,7 +167,8 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // they are refused until the catalog gives them one.
 //
 // Anthropic tool_choice.disable_parallel_tool_use is judged as
-// parallel_tool_calls (true there is parallel_tool_calls false).
+// parallel_tool_calls (true there is parallel_tool_calls false); BodyFields
+// names both places a caller dropping the value must remove it from.
 //
 // service_tier in other spellings: on /v1/messages, Anthropic "auto" is
 // "auto" and "standard_only" is "default" (elsewhere standard_only is no
