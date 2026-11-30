@@ -678,7 +678,7 @@ func TestInitialBundleNeverBlocksALoad(t *testing.T) {
 	if err := s.Load(bundle(8, "", ""), nil, fakeVerifier{signer: "0x1"}, "0x1"); err != nil {
 		t.Fatalf("signed bundle below the built-in version: %v", err)
 	}
-	if err := s.LoadUnsigned(bundle(8, "", "")); !errors.Is(err, ErrStaleRules) {
+	if err := s.LoadUnsigned(bundle(8, "", `{"identity":"a","model":"m","params":{"stop":"rejected"}}`)); !errors.Is(err, ErrStaleRules) {
 		t.Fatalf("after a load, versions must still rise: %v", err)
 	}
 }
@@ -1769,5 +1769,95 @@ func TestFamilySourceChecked(t *testing.T) {
 	}
 	if _, err := ParseRules(bundle(1, `{"identity":"a","models":"m*","source":{"stop":"probe"},"params":{"stop":"supported"}}`, "")); err != nil {
 		t.Errorf("family source for its own parameter refused: %v", err)
+	}
+}
+
+func TestStoreReloadSameBundle(t *testing.T) {
+	good := fakeVerifier{signer: "0x1"}
+	v2 := bundle(2, "", `{"identity":"a","model":"m","params":{"stop":"supported"}}`)
+	s, err := NewStore(BuiltinRules(), StoreOptions{Env: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Load(v2, nil, good, "0x1"); err != nil {
+		t.Fatal(err)
+	}
+	in := s.Rules()
+	// The same bytes again, signed or not: a no-op success.
+	if err := s.Load(v2, nil, good, "0x1"); err != nil {
+		t.Fatalf("signed re-delivery: %v", err)
+	}
+	if err := s.LoadUnsigned(v2); err != nil {
+		t.Fatalf("unsigned re-delivery: %v", err)
+	}
+	if s.Rules() != in {
+		t.Fatal("re-delivery replaced the ruleset in force")
+	}
+	// The same version with other bytes is still stale.
+	other := bundle(2, "", `{"identity":"a","model":"m","params":{"stop":"rejected"}}`)
+	if err := s.Load(other, nil, good, "0x1"); !errors.Is(err, ErrStaleRules) {
+		t.Fatalf("same version, other rules: err %v, want ErrStaleRules", err)
+	}
+	if got := s.Rules().Lookup(RowKey{Identity: "a", Model: "m"}, EndpointChat, "stop", ClassPresent); got.Kind != StatusSupported {
+		t.Fatalf("rules in force changed: stop %v", got)
+	}
+	// A lower version that happens to match nothing in force stays stale.
+	if err := s.LoadUnsigned(bundle(1, "", "")); !errors.Is(err, ErrStaleRules) {
+		t.Fatalf("lower version: err %v", err)
+	}
+}
+
+func TestStoreLoaded(t *testing.T) {
+	var nilStore *Store
+	if nilStore.Loaded() {
+		t.Fatal("nil store loaded")
+	}
+	s, err := NewStore(BuiltinRules(), StoreOptions{Env: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Loaded() {
+		t.Fatal("loaded before any load: the initial bundle is not a load")
+	}
+	if err := s.LoadUnsigned([]byte(`not json`)); err == nil {
+		t.Fatal("accepted")
+	}
+	if s.Loaded() {
+		t.Fatal("a failed load counted")
+	}
+	if err := s.LoadUnsigned(bundle(1, "", "")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Loaded() {
+		t.Fatal("not loaded after a load")
+	}
+	// Below the floor the store serves nothing; still not loaded.
+	f, err := NewStore(BuiltinRules(), StoreOptions{Env: "test", MinVersion: 1 << 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Loaded() || f.Rules() != nil {
+		t.Fatal("store below the floor")
+	}
+}
+
+func TestRowKeyValid(t *testing.T) {
+	for _, c := range []struct {
+		k    RowKey
+		want bool
+	}{
+		{RowKey{Identity: "aliyun", Model: "m"}, true},
+		{RowKey{Model: "m"}, true},
+		{RowKey{Identity: "Aliyun", Model: "m", Address: "0xAbC"}, true},
+		{RowKey{Identity: "aliyun"}, false},
+		{RowKey{Identity: "阿里云", Model: "m"}, false},
+		{RowKey{Identity: "ali yun", Model: "m"}, false},
+		{RowKey{Identity: "a", Model: "m x"}, false},
+		{RowKey{Identity: "a", Model: "m", Address: "0xé"}, false},
+		{RowKey{Identity: "Kimi", Model: "m"}, false}, // Kelvin sign
+	} {
+		if got := c.k.Valid(); got != c.want {
+			t.Errorf("%+v: Valid %v, want %v", c.k, got, c.want)
+		}
 	}
 }
