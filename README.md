@@ -188,7 +188,15 @@ translated or dropped there, without changing the body:
   request sent none, must leave `AnswerRoom` (1024) tokens above a thinking
   budget that reaches that row's upstream; a row that cannot is avoided.
 - When no row can serve the request, `Plan` returns `*RejectError`
-  (`unsupported_parameter`, D11) naming the value that blocked.
+  (`unsupported_parameter`, D11) naming the value that blocked. A row whose
+  key cannot name rules (`RowKey.Valid` false: an identity rule data does not
+  accept, an empty model, text outside visible ASCII) is `RowPlan.InvalidKey`
+  and never servable; when every candidate is such a row, `Plan` returns
+  `ErrNoValidRows` instead (nothing was judged: not a 400).
+- A decision names a parameter, not always where the body carries it:
+  `BodyFields(ep, param)` gives the fields to drop or rewrite, and says what
+  to keep where fields overlap (Anthropic `tool_choice` holds
+  `disable_parallel_tool_use`).
 
 A router in dry-run mode records the plan and routes as before.
 

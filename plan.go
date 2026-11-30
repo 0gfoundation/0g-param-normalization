@@ -15,12 +15,14 @@ const (
 	Forward Disposition = "forward"
 	// Rewrite: send it after the named translation (Decision.Translation), and
 	// notify the caller (D15). The value sits in the body fields
-	// BodyFields(ep, Param) names, not always at Param.
+	// BodyFields(ep, Param) names, not always at Param (see BodyFields for
+	// fields that hold other values too).
 	Rewrite Disposition = "rewrite"
-	// Drop: remove it and notify (D7). Remove it from every body field
+	// Drop: remove it and notify (D7), from the body fields
 	// BodyFields(ep, Param) names: a parameter may be read from a field of
 	// another name (Anthropic's tool_choice.disable_parallel_tool_use is
-	// parallel_tool_calls).
+	// parallel_tool_calls). A field can hold other values too: see
+	// BodyFields before removing a whole field.
 	Drop Disposition = "drop"
 	// Avoid: the row cannot serve the request.
 	Avoid Disposition = "avoid"
@@ -63,9 +65,10 @@ type RowPlan struct {
 	// InvalidKey: the row's key cannot name rules (RowKey.Valid is false), so
 	// nothing can be said about what it serves. The row is not servable,
 	// whatever the request carries, and has no Decisions: an invalid key is
-	// bad input (an identity outside visible ASCII, which on-chain data can
-	// carry), not a row no rule covers yet, and must not read as one with
-	// no limits.
+	// bad input (an identity rule data cannot name, such as text outside
+	// ASCII letters, digits and . _ -, which on-chain data can carry; an
+	// empty or non-visible-ASCII model or address), not a row no rule covers
+	// yet, and must not read as one with no limits.
 	InvalidKey bool
 	// Decisions: one per value the request carries (Classification.Values),
 	// in that order, then any limits or unknown-field decisions Plan adds (so
@@ -214,7 +217,8 @@ func isOutputCap(param string) bool {
 //   - again over the rows the filters kept, and route by that plan: a
 //     RejectError there, after the first plan found a servable row, means the
 //     request is served only by rows the filters removed (503 when they were
-//     unhealthy, 403 when the caller's rules excluded them).
+//     unhealthy, 403 when the caller's rules excluded them). ErrNoValidRows
+//     there (the filters kept only rows with invalid keys) means the same.
 //
 // Do not read the kept rows' verdicts off the first plan: a kept row it
 // avoided because an excluded row fitted may be servable once that row is

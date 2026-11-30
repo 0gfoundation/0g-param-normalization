@@ -2036,16 +2036,29 @@ func TestBodyFieldsDisableParallelToolUse(t *testing.T) {
 // BodyFields names, so a caller acting on a Drop or Rewrite finds it.
 func TestBodyFieldsLocateEveryValue(t *testing.T) {
 	r := rand.New(rand.NewSource(7))
-	extra := []string{
-		`{"model":"m","max_tokens":10,"messages":[],"tool_choice":{"type":"any","disable_parallel_tool_use":true}}`,
-		`{"model":"m","max_tokens":10,"messages":[],"parallel_tool_calls":false,"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`,
+	type eb struct {
+		ep   Endpoint
+		body string
+	}
+	// Every parameter family the catalog judges, in each endpoint's spellings
+	// (oGenBody covers caps, thinking, chat_template_kwargs and a few more).
+	extra := []eb{
+		{EndpointMessages, `{"model":"m","max_tokens":10,"messages":[],"tool_choice":{"type":"any","disable_parallel_tool_use":true}}`},
+		{EndpointMessages, `{"model":"m","max_tokens":10,"messages":[],"parallel_tool_calls":false,"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`},
+		{EndpointMessages, `{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}},{"type":"web_search_20250305","name":"w"}],"tool_choice":{"type":"tool","name":"f"},"thinking":{"type":"enabled","budget_tokens":2048,"display":"omitted"},"output_config":{"effort":"high","format":{"type":"json_schema","schema":{}}},"stop_sequences":["x"],"service_tier":"priority","context_management":{},"mcp_servers":[{}],"container":"c","top_k":3,"temperature":0.2,"top_p":0.9}`},
+		{EndpointChat, `{"model":"m","messages":[],"max_completion_tokens":10,"tools":[{"type":"function","function":{"name":"f"}},{"type":"custom","custom":{"name":"g"}}],"tool_choice":{"type":"function","function":{"name":"f"}},"parallel_tool_calls":false,"response_format":{"type":"json_schema","json_schema":{"name":"x","strict":true,"schema":{}}},"reasoning_effort":"low","stop":["x"],"logprobs":true,"top_logprobs":2,"n":2,"service_tier":"flex","web_search_options":{},"enable_search":true,"search_options":{},"enable_thinking":false,"thinking_budget":100,"reasoning_split":true,"preserve_thinking":true,"verbosity":"low","seed":1,"frequency_penalty":0.5,"presence_penalty":0.5,"repetition_penalty":1.1,"min_p":0.1,"logit_bias":{"1":2},"temperature":0.3}`},
+		{EndpointChat, `{"model":"m","messages":[],"functions":[{"name":"f"}],"function_call":{"name":"f"},"tool_choice":"required","response_format":{"type":"json_object"},"thinking":{"type":"enabled","clear_thinking":false},"chat_template_kwargs":{"enable_thinking":true,"thinking":true,"reasoning_effort":"high","thinking_budget":5,"clear_thinking":false,"preserve_thinking":true}}`},
+		{EndpointChat, `{"model":"m","messages":[],"function_call":"none","tool_choice":"auto"}`},
+		{EndpointResponses, `{"model":"m","input":"x","max_output_tokens":10,"tools":[{"type":"function","name":"f"},{"type":"web_search"},{"type":"local_shell"}],"tool_choice":"required","reasoning":{"effort":"minimal","summary":"auto"},"text":{"format":{"type":"json_schema","name":"x","schema":{}},"verbosity":"high"},"include":["reasoning.encrypted_content"],"truncation":"auto","service_tier":"priority","top_p":0.5}`},
+		{EndpointResponses, `{"model":"m","input":"x","reasoning":{"effort":"none","generate_summary":"concise"},"text":{"format":{"type":"json_object"}},"tool_choice":{"type":"function","name":"f"}}`},
 	}
 	eps := []Endpoint{EndpointChat, EndpointMessages, EndpointResponses}
+	judged := map[string]bool{}
 	for i := 0; i < 3000+len(extra); i++ {
 		var body string
 		ep := eps[r.Intn(3)]
 		if i < len(extra) {
-			body, ep = extra[i], EndpointMessages
+			body, ep = extra[i].body, extra[i].ep
 		} else {
 			body = oGenBody(r)
 		}
@@ -2070,7 +2083,52 @@ func TestBodyFieldsLocateEveryValue(t *testing.T) {
 			if !found {
 				t.Fatalf("ep %s body %s: %s (%s) at none of %v", ep, body, v.Param, v.Class, BodyFields(ep, v.Param))
 			}
+			judged[v.Param] = true
 		}
+	}
+	// The hand-written bodies reach every parameter the catalog judges by
+	// value, so a new spelling read from elsewhere would be caught here.
+	for _, want := range []string{"tools", "tool_choice", "parallel_tool_calls", "function_call", "functions", "response_format",
+		"text.format", "output_config.format", "output_config.effort", "reasoning_effort", "reasoning.effort", "reasoning.summary",
+		"thinking.type", "thinking.budget_tokens", "thinking.display", "stop", "stop_sequences", "service_tier", "logprobs",
+		"top_logprobs", "n", "web_search_options", "enable_search", "include", "truncation", "text.verbosity", "verbosity",
+		"temperature", "top_k", "logit_bias", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.thinking_budget"} {
+		if !judged[want] {
+			t.Errorf("no body judged %s", want)
+		}
+	}
+}
+
+// On /v1/messages, tool_choice {"type":"auto","disable_parallel_tool_use":true}
+// carries two values in one field: a row can drop the first (auto) and
+// forward the second. BodyFields' fields overlap there, which is what its
+// doc tells a caller to resolve (keep the object); pin the overlap so the doc
+// stays true.
+func TestBodyFieldsOverlapOnMessages(t *testing.T) {
+	rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"tool_choice":{"auto":"ignored"},"parallel_tool_calls":"supported","tools":{"function":"supported"}}}`))
+	body := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`)
+	p, err := Plan(rs, body, EndpointMessages, []RowKey{{Identity: "a", Model: "m"}}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := map[string]Disposition{}
+	for _, d := range p.Rows[0].Decisions {
+		do[d.Param] = d.Do
+	}
+	if do["tool_choice"] != Drop || do["parallel_tool_calls"] != Forward {
+		t.Fatalf("decisions %v", do)
+	}
+	tc, ptc := BodyFields(EndpointMessages, "tool_choice"), BodyFields(EndpointMessages, "parallel_tool_calls")
+	overlap := false
+	for _, a := range tc {
+		for _, b := range ptc {
+			if strings.HasPrefix(b, a+".") {
+				overlap = true
+			}
+		}
+	}
+	if !overlap {
+		t.Fatalf("tool_choice %v and parallel_tool_calls %v no longer overlap: update BodyFields' doc", tc, ptc)
 	}
 }
 
