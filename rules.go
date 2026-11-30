@@ -82,8 +82,9 @@ type Limits struct {
 //
 // A key with an empty Model, or anything but visible ASCII in a value, cannot
 // name any rule, not even a "*" family: lookups for it answer unknown. Some
-// visible-ASCII keys are reached by "*" families only, because no row or
-// address rule can ever be written for them: an Identity outside what rule
+// visible-ASCII keys are reached by families only (a model with '*' also by
+// its identity's families), because no row or address rule can ever be
+// written for them: an Identity outside what rule
 // data accepts for one (ASCII letters, digits, . _ -: "aliyun/bailian",
 // "a:b", "*"); no Identity and no Address rule data accepts (0x + 40 hex),
 // since such a row is named by its address only; a Model with '*' (a row rule
@@ -937,9 +938,12 @@ type RowRules struct {
 	groups [2]groupView
 }
 
-// ForRow returns the row's rules on endpoint ep. An invalid endpoint or key
-// gives a RowRules that answers unknown; for a key, that is not "no rule
-// written yet" (see RowKey.Valid).
+// ForRow returns the row's rules on endpoint ep. An invalid endpoint, or a key
+// that cannot name any rule (an empty Model, text outside visible ASCII),
+// gives a RowRules that answers unknown. ForRow does not check
+// RowKey.Valid: a key Valid refuses but visible ASCII (no identity and no
+// nameable address, an identity rule data does not accept) still gets its
+// families' answers, so check Valid first; Plan does.
 func (r *Ruleset) ForRow(row RowKey, ep Endpoint) RowRules {
 	if r == nil || !validEndpoint(ep) {
 		return RowRules{}
