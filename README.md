@@ -141,8 +141,11 @@ The data is JSON (`rules/builtin.json` is compiled in):
   family defaults included: a bundle repeats the families it needs). It must
   validate, name the store's `env` (ASCII case aside; a
   staging bundle never loads on mainnet), carry a higher `version` than the
-  bundle loaded before it and be at least `MinVersion`; on any failure the
-  rules in force stay. The built-in rules (`"env": "any"`) take no part in the
+  bundle loaded before it (the bundle in force delivered again, same version
+  and same bytes, is a no-op success) and be at least `MinVersion`; on any
+  failure the rules in force stay. `Loaded()` tells whether any bundle has
+  been loaded since the store was made, so a caller can refuse to enforce
+  before the first delivery. The built-in rules (`"env": "any"`) take no part in the
   version check, so a library upgrade never locks out signed bundles, and are
   not served when their version is below `MinVersion`: the store then serves
   nothing (every value unknown) until a bundle at the floor arrives, so a
