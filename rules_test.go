@@ -1847,7 +1847,10 @@ func TestRowKeyValid(t *testing.T) {
 		want bool
 	}{
 		{RowKey{Identity: "aliyun", Model: "m"}, true},
-		{RowKey{Model: "m"}, true},
+		{RowKey{Model: "m"}, false}, // no identity, no address: nothing can name it
+		{RowKey{Model: "m", Address: "not-hex"}, false},
+		{RowKey{Model: "m", Address: "0x" + strings.Repeat("aB", 20)}, true}, // named by its address
+		{RowKey{Identity: "a", Model: "m*"}, false},                          // a row rule names one model exactly
 		{RowKey{Identity: "Aliyun", Model: "m", Address: "0xAbC"}, true},
 		{RowKey{Identity: "aliyun"}, false},
 		{RowKey{Identity: "阿里云", Model: "m"}, false},
