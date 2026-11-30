@@ -81,31 +81,38 @@ type Limits struct {
 // ASCII only in these values, and addresses as 0x + 40 hex.
 //
 // A key with an empty Model, or anything but visible ASCII in a value, cannot
-// name any rule, not even a "*" family: lookups for it answer unknown. A key
-// whose Identity is visible ASCII but outside what rule data accepts for an
-// identity (ASCII letters, digits, . _ -: "aliyun/bailian", "a:b", "*") is
-// reached by "*" families only: no row or address rule can ever be written
-// for it. Neither is a row the rules know nothing about yet; they are rows
-// the rules can never fully describe, so check Valid before treating a row as
-// "no rule written yet" (Plan marks a row with an invalid key as not
-// servable).
+// name any rule, not even a "*" family: lookups for it answer unknown. Some
+// visible-ASCII keys are reached by "*" families only, because no row or
+// address rule can ever be written for them: an Identity outside what rule
+// data accepts for one (ASCII letters, digits, . _ -: "aliyun/bailian",
+// "a:b", "*"); no Identity and no Address rule data accepts (0x + 40 hex),
+// since such a row is named by its address only; a Model with '*' (a row rule
+// names one model exactly). None of these is a row the rules know nothing
+// about yet; they are rows the rules can never fully describe, so check Valid
+// before treating a row as "no rule written yet" (Plan marks a row with an
+// invalid key as not servable).
 type RowKey struct {
 	Identity string
 	Model    string
 	Address  string
 }
 
-// Valid reports whether rule data can describe the key's row (see RowKey):
-// a non-empty Model and visible ASCII throughout, and an Identity that is
-// empty or one rule data accepts. An address need not be one rules can name
-// (rules for its identity still apply). An invalid key is a caller's input to
-// refuse (the router reads identities from on-chain data it does not
-// control), not a row to serve as if no rule had been written for it yet.
+// Valid reports whether a row rule can be written for the key (see RowKey):
+// visible ASCII throughout, a non-empty Model without '*', and either an
+// Identity rule data accepts or, with no Identity, an Address it accepts
+// (0x + 40 hex: the only way to name such a row). With an Identity, the
+// Address need not be one rules can name: the identity's rules still apply.
+// An invalid key is a caller's input to refuse (the router reads identities
+// from on-chain data it does not control), not a row to serve as if no rule
+// had been written for it yet.
 func (k RowKey) Valid() bool {
-	if _, ok := k.norm(); !ok {
+	if _, ok := k.norm(); !ok || strings.Contains(k.Model, "*") {
 		return false
 	}
-	return k.Identity == "" || identityValue(k.Identity)
+	if k.Identity == "" {
+		return addressValue(k.Address)
+	}
+	return identityValue(k.Identity)
 }
 
 // AnyIdentity, as a family's identity, makes it a model-family default that
