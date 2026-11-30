@@ -92,7 +92,10 @@ The data is JSON (`rules/builtin.json` is compiled in):
   `endpoint`), it would also answer a request that sent the parameter on an
   endpoint whose upstream does not take it.
 - `ForRow(row, endpoint)` merges a row's families once; Plan asks it for every
-  parameter of a request.
+  parameter of a request. `RowKey.Valid` tells whether a row rule can be
+  written for a key at all (an identity rule data accepts, or with none an
+  address it accepts; a model without `*`; visible ASCII): Plan never serves
+  a row whose key is invalid, rather than read it as "no rule written yet".
 - Families give defaults by model-id pattern (`*` matches any characters);
   `"identity": "*"` families hold on every upstream and apply first. Among
   matching families of one layer the most specific pattern decides (two
@@ -198,7 +201,8 @@ translated or dropped there, without changing the body:
 - When no row can serve the request, `Plan` returns `*RejectError`
   (`unsupported_parameter`, D11) naming the value that blocked. A row whose
   key cannot name rules (`RowKey.Valid` false: an identity rule data does not
-  accept, an empty model, text outside visible ASCII) is `RowPlan.InvalidKey`
+  accept, or no identity and no address it accepts; an empty model or one
+  with `*`; text outside visible ASCII) is `RowPlan.InvalidKey`
   and never servable; when every candidate is such a row, `Plan` returns
   `ErrNoValidRows` instead (nothing was judged: not a 400).
 - A decision names a parameter, not always where the body carries it:

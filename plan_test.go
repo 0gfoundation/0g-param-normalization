@@ -2120,6 +2120,19 @@ func TestPlanRefusedToolChoiceHolder(t *testing.T) {
 			t.Fatalf("a: tool_choice %v", d.Do)
 		}
 	}
+	// A row that drops parallel_tool_calls too removes both: no avoid.
+	both := mustParse(t, bundle(1, "", `{"identity":"c","model":"m","params":{"tool_choice":{"auto":"rejected"},"parallel_tool_calls":"ignored","tools":{"function":"supported"}}}`))
+	p, err = Plan(both, held, EndpointMessages, []RowKey{{Identity: "c", Model: "m"}}, PlanOptions{})
+	if err != nil || !p.Rows[0].Servable {
+		t.Fatalf("c drops both: err %v %+v", err, p.Rows)
+	}
+	// On chat, tool_choice "auto" is a string beside parallel_tool_calls,
+	// not a holder: refusing "auto" stays a Drop.
+	chat := []byte(`{"model":"m","messages":[],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":"auto","parallel_tool_calls":false}`)
+	p, err = Plan(rs, chat, EndpointChat, rows, PlanOptions{})
+	if err != nil || !p.Rows[0].Servable {
+		t.Fatalf("chat: err %v %+v", err, p.Rows[0].Decisions)
+	}
 	// Without the member, refusing "auto" is a plain Drop.
 	plain := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto"}}`)
 	p, err = Plan(rs, plain, EndpointMessages, rows, PlanOptions{})
