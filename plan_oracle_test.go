@@ -254,8 +254,15 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 		}
 		var reach []bud
 		var rbP Value
+		ptcSent, tcRefusedDrop := false, ""
 		for _, v := range cls.Values {
 			do, tr, nr := oDecide(rr, v, opts.RequireParameters)
+			if v.Param == "parallel_tool_calls" && (do == Forward || do == Rewrite) {
+				ptcSent = true
+			}
+			if v.Param == "tool_choice" && do == Drop && rr.Lookup(v.Param, v.Class).Kind == StatusRejected {
+				tcRefusedDrop = v.Class
+			}
 			if do == Avoid {
 				av(v.Param, v.Class, nr, "decide")
 			}
@@ -280,6 +287,17 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 					rbP = v
 				}
 			}
+		}
+		if ep == EndpointMessages && ptcSent && tcRefusedDrop != "" {
+			// the refused tool_choice value cannot be removed while the object
+			// carries a forwarded disable_parallel_tool_use: avoid the row
+			for k, c := range o.changes {
+				if c == "drop tool_choice "+tcRefusedDrop {
+					o.changes = append(o.changes[:k], o.changes[k+1:]...)
+					break
+				}
+			}
+			av("tool_choice", tcRefusedDrop, false, "holder")
 		}
 		if opts.RefuseUnknownFields && len(cls.Unknown) > 0 {
 			av(cls.Unknown[0], "?", false, "unknown")
@@ -401,7 +419,7 @@ func TestPlanAgainstOracle(t *testing.T) {
 			id := fmt.Sprintf("r%d", k)
 			if r.Intn(10) == 0 {
 				// a key no rule can name (on-chain identities are free text)
-				keys = append(keys, RowKey{Identity: oPick(r, "阿里云", "r 1", "r\u212a"), Model: "m"})
+				keys = append(keys, RowKey{Identity: oPick(r, "阿里云", "r 1", "r\u212a", "aliyun/bailian"), Model: "m"})
 				continue
 			}
 			if r.Intn(6) == 0 {

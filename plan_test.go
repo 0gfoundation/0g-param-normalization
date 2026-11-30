@@ -2099,6 +2099,38 @@ func TestBodyFieldsLocateEveryValue(t *testing.T) {
 	}
 }
 
+// A row that refuses tool_choice "auto" while the same object carries a
+// forwarded disable_parallel_tool_use is avoided: the object cannot be
+// removed, so the row would get the value it refuses. A row that only
+// ignores "auto", or a request without the member, keeps the Drop.
+func TestPlanRefusedToolChoiceHolder(t *testing.T) {
+	rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"tool_choice":{"auto":"rejected"},"parallel_tool_calls":"supported","tools":{"function":"supported"}}},
+		{"identity":"b","model":"m","params":{"tool_choice":{"auto":"ignored"},"parallel_tool_calls":"supported","tools":{"function":"supported"}}}`))
+	rows := []RowKey{{Identity: "a", Model: "m"}, {Identity: "b", Model: "m"}}
+	held := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`)
+	p, err := Plan(rs, held, EndpointMessages, rows, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Rows[0].Servable || !p.Rows[1].Servable {
+		t.Fatalf("servable a=%v b=%v", p.Rows[0].Servable, p.Rows[1].Servable)
+	}
+	for _, d := range p.Rows[0].Decisions {
+		if d.Param == "tool_choice" && d.Do != Avoid {
+			t.Fatalf("a: tool_choice %v", d.Do)
+		}
+	}
+	// Without the member, refusing "auto" is a plain Drop.
+	plain := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto"}}`)
+	p, err = Plan(rs, plain, EndpointMessages, rows, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Rows[0].Servable {
+		t.Fatalf("a without the member: %+v", p.Rows[0].Decisions)
+	}
+}
+
 // On /v1/messages, tool_choice {"type":"auto","disable_parallel_tool_use":true}
 // carries two values in one field: a row can drop the first (auto) and
 // forward the second. BodyFields' fields overlap there, which is what its

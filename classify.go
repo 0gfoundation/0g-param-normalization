@@ -37,9 +37,11 @@ type Value struct {
 // Fields can overlap: on /v1/messages, tool_choice holds
 // disable_parallel_tool_use, the parallel_tool_calls value. A caller acting
 // on a decision must not remove a field that holds another value it
-// forwards: the more specific decision wins. Dropping tool_choice "auto" (no
-// different from not sending it) while parallel_tool_calls is forwarded
-// keeps the tool_choice object; dropping parallel_tool_calls removes only
+// forwards: the more specific decision wins. Dropping tool_choice "auto" that
+// the row ignores (no different from not sending it) while
+// parallel_tool_calls is forwarded keeps the tool_choice object; Plan avoids
+// a row that refuses "auto" in that case, since the kept object would carry
+// it. Dropping parallel_tool_calls removes only
 // tool_choice.disable_parallel_tool_use.
 func BodyFields(ep Endpoint, param string) []string {
 	if ep == EndpointMessages && param == "parallel_tool_calls" {
