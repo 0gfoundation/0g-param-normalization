@@ -169,8 +169,17 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // Anthropic tool_choice.disable_parallel_tool_use is judged as
 // parallel_tool_calls (true there is parallel_tool_calls false).
 //
-// service_tier in other spellings: Anthropic "auto" is "auto" and
-// "standard_only" is "default".
+// service_tier in other spellings: on /v1/messages, Anthropic "auto" is
+// "auto" and "standard_only" is "default" (elsewhere standard_only is no
+// class: ?). The default tier asks for nothing, and "auto"
+// is what an upstream does when service_tier is not sent, so a request
+// sending either is classified as not sending service_tier. Only flex and
+// priority (billed differently) are judged as classes; any other value is ?.
+//
+// String values are compared as sent: Classify does not trim or fold case
+// ("HIGH" is no level), since an upstream may not. Normalize's own rewrite
+// path (vocab.go) folds reasoning_effort as the broker always has; Plan is the
+// stricter of the two.
 //
 // tool_choice classes in other spellings: Anthropic "any" is "required" and
 // {"type":"tool"} is "function"; Responses "none" / "auto" / "required" are
@@ -181,9 +190,9 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // as OpenAI and OpenRouter define it): only "none" (and thinking "disabled")
 // turn thinking off.
 //
-// What a status means for a value, by its category (CategoryOfValue). Plan
-// (a later change) implements this; it is stated here so rule authors know
-// what they are writing:
+// What a status means for a value, by its category (CategoryOfValue). Decide
+// (plan.go) implements this; it is stated here so rule authors know what
+// they are writing:
 //
 //	category         supported  translate  ignored          rejected         unknown
 //	translate        forward    rewrite+   avoid the row    avoid the row    avoid the row
@@ -191,6 +200,11 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 //	drop             forward    rewrite+   drop and notify  drop and notify  forward as sent
 //
 // (rewrite+: rewrite and notify, D15.)
+//
+// The output cap's spellings (max_tokens, max_completion_tokens,
+// max_output_tokens) are the exception to "unknown avoids the row": every row
+// takes an output cap, so an unknown status forwards it and the row's limits
+// decide (D10). Plan (plan.go) implements this table.
 //
 // Under require_parameters every drop-class cell other than supported avoids
 // the row instead (D7). "ignored" on a value that is not dropped means the
