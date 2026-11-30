@@ -191,7 +191,10 @@ translated or dropped there, without changing the body:
   separately, it lists the fields the catalog does not know.
 - `Decide` applies the status x category table in `rules_catalog.go` to each
   value on each row: forward, rewrite (a named translation, to be notified),
-  drop (and notify), or avoid the row.
+  drop (and notify), or avoid the row. Two exceptions sit in `Plan`: the
+  output cap (its limits decide, D10), and on `/v1/messages` a refused
+  `tool_choice` "auto" while `parallel_tool_calls` is forwarded (avoided:
+  the object cannot be removed).
 - The output cap follows D10 across the candidates: rows whose cap is below
   the request are avoided while another servable row fits; when none fits, each row
   gets `TruncateTo`, its own cap (refused instead under

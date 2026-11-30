@@ -42,8 +42,9 @@ type Value struct {
 // parallel_tool_calls is forwarded keeps the tool_choice object; Plan avoids
 // a row that refuses "auto" in that case, since the kept object would carry
 // it. A Drop kept this way removed nothing: do not notify it as dropped.
-// Dropping parallel_tool_calls removes only
-// tool_choice.disable_parallel_tool_use.
+// Dropping parallel_tool_calls removes the member
+// tool_choice.disable_parallel_tool_use (and a top-level parallel_tool_calls),
+// not the whole tool_choice.
 func BodyFields(ep Endpoint, param string) []string {
 	if ep == EndpointMessages && param == "parallel_tool_calls" {
 		return []string{"parallel_tool_calls", "tool_choice.disable_parallel_tool_use"}

@@ -210,6 +210,12 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // takes an output cap, so an unknown status forwards it and the row's limits
 // decide (D10). Plan (plan.go) implements this table.
 //
+// A second exception, on /v1/messages only: tool_choice "auto" the row
+// refuses is avoided, not dropped, while parallel_tool_calls is forwarded,
+// since tool_choice may carry it (disable_parallel_tool_use) and so cannot be
+// removed (BodyFields). So "rejected" on tool_choice "auto" can make a
+// messages request a 400 even without require_parameters.
+//
 // Under require_parameters every drop-class cell other than supported avoids
 // the row instead (D7). "ignored" on a value that is not dropped means the
 // caller would pay for something that silently does not happen, so the row is
