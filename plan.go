@@ -65,10 +65,11 @@ type RowPlan struct {
 	// InvalidKey: the row's key cannot name rules (RowKey.Valid is false), so
 	// nothing can be said about what it serves. The row is not servable,
 	// whatever the request carries, and has no Decisions: an invalid key is
-	// bad input (an identity rule data cannot name, such as text outside
-	// ASCII letters, digits and . _ -, which on-chain data can carry; an
-	// empty or non-visible-ASCII model or address), not a row no rule covers
-	// yet, and must not read as one with no limits.
+	// bad input (see RowKey.Valid: an identity rule data cannot name, such
+	// as on-chain text outside ASCII letters, digits and . _ -; no identity
+	// and no address rule data can name; an empty model, one with '*', or
+	// any value outside visible ASCII), not a row no rule covers yet, and
+	// must not read as one with no limits.
 	InvalidKey bool
 	// Decisions: one per value the request carries (Classification.Values),
 	// in that order, then any limits or unknown-field decisions Plan adds (so
@@ -296,6 +297,9 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 				}
 			}
 		}
+		if ep == EndpointMessages && refusedHolder(&rp) {
+			rp.Servable = false
+		}
 		if opts.RefuseUnknownFields && len(cls.Unknown) > 0 {
 			rp.Servable = false
 			rp.Decisions = append(rp.Decisions, Decision{
@@ -409,6 +413,34 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 // request's fault (no RejectError, which is a 400). The caller answers as for
 // rows it cannot use.
 var ErrNoValidRows = errors.New("paramnorm: no candidate row has a valid key")
+
+// refusedHolder handles the one body field that holds two judged values: on
+// /v1/messages, tool_choice carries disable_parallel_tool_use (the
+// parallel_tool_calls value). A row that refuses tool_choice "auto" gets a
+// Drop for it, but while parallel_tool_calls is forwarded the object cannot
+// be removed (BodyFields: the more specific decision wins), so the row would
+// receive the value it refuses. Such a row is avoided instead; a row that
+// only ignores "auto" keeps the object, harmlessly. Conservative: a
+// parallel_tool_calls sent at the top level instead is treated the same.
+func refusedHolder(rp *RowPlan) bool {
+	held := false
+	for _, d := range rp.Decisions {
+		if d.Param == "parallel_tool_calls" && d.Do != Drop && d.Do != Avoid {
+			held = true
+		}
+	}
+	if !held {
+		return false
+	}
+	for i, d := range rp.Decisions {
+		if d.Param == "tool_choice" && d.Do == Drop && d.Status.Kind == StatusRejected {
+			rp.Decisions[i].Do = Avoid
+			rp.Decisions[i].Reason = "the row refuses it, and the tool_choice object also carries disable_parallel_tool_use, which is forwarded"
+			return true
+		}
+	}
+	return false
+}
 
 // AnswerRoom is the room, in tokens above a thinking budget that reaches the
 // upstream, that a cap Plan chooses must leave for the answer: a truncated
