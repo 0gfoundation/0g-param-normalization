@@ -1771,3 +1771,54 @@ func TestFamilySourceChecked(t *testing.T) {
 		t.Errorf("family source for its own parameter refused: %v", err)
 	}
 }
+
+func TestCatalogExportIsACopy(t *testing.T) {
+	params, structuralFields, containerFields := Catalog()
+	if len(params) != len(catalog) || len(structuralFields) != len(structural) || len(containerFields) != len(containers) {
+		t.Fatalf("sizes: %d/%d %d/%d %d/%d", len(params), len(catalog), len(structuralFields), len(structural), len(containerFields), len(containers))
+	}
+	p := params["tool_choice"]
+	p.Classes[0] = "x"
+	p.ClassCategory["auto"] = CategoryReject
+	again, _, _ := Catalog()
+	if again["tool_choice"].Classes[0] == "x" || again["tool_choice"].ClassCategory["auto"] != CategoryDrop {
+		t.Fatal("Catalog shares the table")
+	}
+	tr := params["reasoning_effort"].Translations["none"]
+	if len(tr) == 0 {
+		t.Fatal("reasoning_effort none has no translations")
+	}
+	want := tr[0]
+	tr[0] = "x"
+	if got := params["reasoning_effort"]; got.Translations["none"][0] != "x" {
+		t.Fatal("test did not write the export")
+	}
+	if again, _, _ := Catalog(); again["reasoning_effort"].Translations["none"][0] != want {
+		t.Fatal("Catalog shares the translation lists")
+	}
+	if c, _ := CategoryOfValue("tool_choice", "auto"); c != CategoryDrop {
+		t.Fatal("the catalog changed through the export")
+	}
+}
+
+// Catalog reports each class's own translations (translationsFor), not the
+// parameter's whole list, and its field lists are sorted so a generated
+// snapshot does not churn.
+func TestCatalogTranslationsAndOrder(t *testing.T) {
+	params, structuralFields, containerFields := Catalog()
+	for name, spec := range catalog {
+		for _, c := range spec.classes {
+			want := spec.translationsFor(c)
+			got := params[name].Translations[c]
+			if len(want) == 0 && len(got) == 0 {
+				continue
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s %s: translations %v, want %v", name, c, got, want)
+			}
+		}
+	}
+	if !slices.IsSorted(structuralFields) || !slices.IsSorted(containerFields) {
+		t.Errorf("unsorted: %v %v", structuralFields, containerFields)
+	}
+}

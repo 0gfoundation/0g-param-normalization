@@ -160,6 +160,14 @@ The data is JSON (`rules/builtin.json` is compiled in):
   `max_output_tokens` from it.
 - A container field (`thinking`, `reasoning`, ...) sent as anything but a
   JSON object (or null, which counts as not sent) is unknown and refused.
+- `go run github.com/0gfoundation/0g-param-normalization/cmd/rules-check@VERSION
+  [-env ENV] FILE...` (a released version that has the command; inside a
+  module that already requires one, without `@VERSION`) validates bundles as
+  `ParseRules` and, with `-env`, `Store.Load` check them (not the signature,
+  which it is not given, nor the version against the one in force or the
+  version floor, which only a running Store knows);
+  `-catalog` prints the parameter table as JSON (`Catalog()`), so tools that
+  generate rules use this table, not a copy.
 - `rules/builtin.json` is public: only models already listed in the public
   mainnet `/v1/providers` belong in it.
 

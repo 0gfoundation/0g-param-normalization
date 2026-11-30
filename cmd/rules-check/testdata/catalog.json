@@ -1,0 +1,869 @@
+{
+  "containers": [
+    "chat_template_kwargs",
+    "output_config",
+    "reasoning",
+    "text",
+    "thinking"
+  ],
+  "params": {
+    "cache_control": {
+      "category": "passthrough"
+    },
+    "chat_template_kwargs.clear_thinking": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "chat_template_kwargs.enable_thinking": {
+      "category": "translate",
+      "classes": [
+        "true",
+        "false"
+      ],
+      "class_category": {
+        "false": "reject"
+      },
+      "translations": {
+        "false": [
+          "reasoning_effort",
+          "thinking",
+          "enable_thinking"
+        ],
+        "true": [
+          "reasoning_effort",
+          "thinking",
+          "enable_thinking"
+        ]
+      }
+    },
+    "chat_template_kwargs.preserve_thinking": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "chat_template_kwargs.reasoning_effort": {
+      "category": "translate",
+      "classes": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "class_category": {
+        "none": "reject"
+      },
+      "translations": {
+        "high": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "low": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "max": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "medium": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "minimal": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "none": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs"
+        ],
+        "xhigh": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ]
+      }
+    },
+    "chat_template_kwargs.thinking": {
+      "category": "translate",
+      "classes": [
+        "true",
+        "false"
+      ],
+      "class_category": {
+        "false": "reject"
+      },
+      "translations": {
+        "false": [
+          "reasoning_effort",
+          "thinking",
+          "enable_thinking",
+          "chat_template_kwargs"
+        ],
+        "true": [
+          "reasoning_effort",
+          "thinking",
+          "enable_thinking",
+          "chat_template_kwargs"
+        ]
+      }
+    },
+    "chat_template_kwargs.thinking_budget": {
+      "category": "translate",
+      "classes": [
+        "present"
+      ],
+      "translations": {
+        "present": [
+          "reasoning_effort",
+          "thinking.budget_tokens"
+        ]
+      }
+    },
+    "container": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "context_management": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "enable_search": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "enable_thinking": {
+      "category": "translate",
+      "classes": [
+        "true",
+        "false"
+      ],
+      "class_category": {
+        "false": "reject"
+      },
+      "translations": {
+        "false": [
+          "reasoning_effort",
+          "thinking",
+          "chat_template_kwargs"
+        ],
+        "true": [
+          "reasoning_effort",
+          "thinking",
+          "chat_template_kwargs"
+        ]
+      }
+    },
+    "frequency_penalty": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "function_call": {
+      "category": "reject",
+      "classes": [
+        "none",
+        "auto",
+        "function"
+      ],
+      "class_category": {
+        "auto": "drop"
+      }
+    },
+    "functions": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "include": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "logit_bias": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "logprobs": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "max_completion_tokens": {
+      "category": "translate",
+      "classes": [
+        "present"
+      ],
+      "translations": {
+        "present": [
+          "max_tokens"
+        ]
+      }
+    },
+    "max_output_tokens": {
+      "category": "translate",
+      "classes": [
+        "present"
+      ],
+      "translations": {
+        "present": [
+          "max_tokens",
+          "max_completion_tokens"
+        ]
+      }
+    },
+    "max_tokens": {
+      "category": "translate",
+      "classes": [
+        "present"
+      ],
+      "translations": {
+        "present": [
+          "max_completion_tokens"
+        ]
+      },
+      "limits": true
+    },
+    "mcp_servers": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "metadata": {
+      "category": "passthrough"
+    },
+    "min_p": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "n": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "output_config.effort": {
+      "category": "translate",
+      "classes": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "translations": {
+        "high": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "low": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "max": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "medium": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "minimal": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "xhigh": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ]
+      }
+    },
+    "output_config.format": {
+      "category": "reject",
+      "classes": [
+        "text",
+        "json_object",
+        "json_schema",
+        "json_schema_strict"
+      ]
+    },
+    "parallel_tool_calls": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "presence_penalty": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "preserve_thinking": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "prompt_cache_key": {
+      "category": "passthrough"
+    },
+    "reasoning.effort": {
+      "category": "translate",
+      "classes": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "class_category": {
+        "none": "reject"
+      },
+      "translations": {
+        "high": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "low": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "max": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "medium": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "minimal": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "none": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs"
+        ],
+        "xhigh": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ]
+      }
+    },
+    "reasoning.generate_summary": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "reasoning.summary": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "reasoning_effort": {
+      "category": "translate",
+      "classes": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "class_category": {
+        "none": "reject"
+      },
+      "translations": {
+        "high": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "low": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "max": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "medium": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "minimal": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ],
+        "none": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs"
+        ],
+        "xhigh": [
+          "enable_thinking",
+          "thinking",
+          "chat_template_kwargs",
+          "output_config.effort",
+          "thinking.budget_tokens",
+          "level:minimal",
+          "level:low",
+          "level:medium",
+          "level:high",
+          "level:xhigh",
+          "level:max"
+        ]
+      }
+    },
+    "reasoning_split": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "repetition_penalty": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "response_format": {
+      "category": "reject",
+      "classes": [
+        "text",
+        "json_object",
+        "json_schema",
+        "json_schema_strict"
+      ]
+    },
+    "safety_identifier": {
+      "category": "passthrough"
+    },
+    "search_options": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "seed": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "service_tier": {
+      "category": "reject",
+      "classes": [
+        "auto",
+        "default",
+        "flex",
+        "priority"
+      ]
+    },
+    "stop": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "stop_sequences": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "store": {
+      "category": "passthrough"
+    },
+    "temperature": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "text.format": {
+      "category": "reject",
+      "classes": [
+        "text",
+        "json_object",
+        "json_schema",
+        "json_schema_strict"
+      ]
+    },
+    "text.verbosity": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "thinking.budget_tokens": {
+      "category": "translate",
+      "classes": [
+        "present"
+      ],
+      "translations": {
+        "present": [
+          "reasoning_effort",
+          "output_config.effort"
+        ]
+      },
+      "limits": true
+    },
+    "thinking.clear_thinking": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "thinking.display": {
+      "category": "translate",
+      "classes": [
+        "summarized",
+        "omitted",
+        "updates",
+        "highlights"
+      ],
+      "class_category": {
+        "highlights": "drop",
+        "omitted": "reject",
+        "summarized": "drop",
+        "updates": "drop"
+      }
+    },
+    "thinking.type": {
+      "category": "translate",
+      "classes": [
+        "enabled",
+        "adaptive",
+        "disabled",
+        "between_tools"
+      ],
+      "class_category": {
+        "between_tools": "reject",
+        "disabled": "reject"
+      },
+      "translations": {
+        "adaptive": [
+          "reasoning_effort",
+          "enable_thinking",
+          "chat_template_kwargs"
+        ],
+        "between_tools": [
+          "thinking"
+        ],
+        "disabled": [
+          "reasoning_effort",
+          "enable_thinking",
+          "chat_template_kwargs"
+        ],
+        "enabled": [
+          "reasoning_effort",
+          "enable_thinking",
+          "chat_template_kwargs"
+        ]
+      }
+    },
+    "thinking_budget": {
+      "category": "translate",
+      "classes": [
+        "present"
+      ],
+      "translations": {
+        "present": [
+          "reasoning_effort",
+          "thinking.budget_tokens",
+          "chat_template_kwargs"
+        ]
+      }
+    },
+    "tool_choice": {
+      "category": "reject",
+      "classes": [
+        "none",
+        "auto",
+        "required",
+        "function"
+      ],
+      "class_category": {
+        "auto": "drop"
+      }
+    },
+    "tools": {
+      "category": "reject",
+      "classes": [
+        "function",
+        "custom",
+        "local_shell",
+        "hosted"
+      ]
+    },
+    "top_k": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "top_logprobs": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    },
+    "top_p": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "truncation": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "user": {
+      "category": "passthrough"
+    },
+    "verbosity": {
+      "category": "drop",
+      "classes": [
+        "present"
+      ]
+    },
+    "web_search_options": {
+      "category": "reject",
+      "classes": [
+        "present"
+      ]
+    }
+  },
+  "structural": [
+    "attachments",
+    "input",
+    "instructions",
+    "messages",
+    "model",
+    "plugins",
+    "provider",
+    "stream",
+    "stream_options",
+    "system"
+  ]
+}
