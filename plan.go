@@ -16,7 +16,10 @@ const (
 	// Rewrite: send it after the named translation (Decision.Translation), and
 	// notify the caller (D15). The value sits in the body fields
 	// BodyFields(ep, Param) names, not always at Param (see BodyFields for
-	// fields that hold other values too).
+	// fields that hold other values too). A translation writes its target
+	// field; when the request also sends that field itself (max_tokens and
+	// max_completion_tokens, a budget and the effort it becomes), the caller
+	// keeps one value there and notifies the other as rewritten or dropped.
 	Rewrite Disposition = "rewrite"
 	// Drop: remove it and notify (D7), from the body fields
 	// BodyFields(ep, Param) names: a parameter may be read from a field of

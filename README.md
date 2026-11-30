@@ -193,7 +193,8 @@ translated or dropped there, without changing the body:
 - When no row can serve the request, `Plan` returns `*RejectError`
   (`unsupported_parameter`, D11) naming the value that blocked. A row whose
   key cannot name rules (`RowKey.Valid` false: an identity rule data does not
-  accept, an empty model, text outside visible ASCII) is `RowPlan.InvalidKey`
+  accept, or no identity and no address it accepts; an empty model or one
+  with `*`; text outside visible ASCII) is `RowPlan.InvalidKey`
   and never servable; when every candidate is such a row, `Plan` returns
   `ErrNoValidRows` instead (nothing was judged: not a 400).
 - A decision names a parameter, not always where the body carries it:
