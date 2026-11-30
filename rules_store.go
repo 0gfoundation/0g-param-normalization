@@ -116,8 +116,24 @@ func (s *Store) Rules() *Ruleset {
 	return nil
 }
 
+// Loaded reports whether a bundle has been loaded (Load or LoadUnsigned)
+// since the Store was made. Until then it serves its initial bundle, or no
+// rules at all when that is below MinVersion, and Rules() looks the same
+// either way: a caller that is about to enforce rules can check Loaded first,
+// and refuse to enable enforcement or raise an alert, rather than refuse
+// requests because nothing was ever delivered.
+func (s *Store) Loaded() bool {
+	if s == nil {
+		return false
+	}
+	st := s.cur.Load()
+	return st != nil && !st.initial
+}
+
 // ErrStaleRules is returned for a bundle whose version is not above the one
-// loaded before it, or below the Store's minimum version.
+// loaded before it, or below the Store's minimum version. Loading the bundle
+// in force again (same version, same bytes) is not stale: it succeeds and
+// changes nothing.
 var ErrStaleRules = errors.New("rules: stale version")
 
 // ErrWrongEnv is returned for a bundle written for another environment.
@@ -170,6 +186,13 @@ func (s *Store) replace(bundle []byte) error {
 	next := &storeState{rs: rs}
 	for {
 		old := s.cur.Load()
+		if old != nil && !old.initial && rs.version == old.rs.version && rs.hash == old.rs.hash {
+			// The bundle in force, delivered again (a redeploy, a retry after
+			// a lost acknowledgement): nothing to change, and not an error.
+			// The same version with other bytes still fails below: that is
+			// the replacement the version check exists to stop.
+			return nil
+		}
 		if old != nil && !old.initial && rs.version <= old.rs.version {
 			return fmt.Errorf("%w: version %d is not above %d, the version in force", ErrStaleRules, rs.version, old.rs.version)
 		}

@@ -79,10 +79,25 @@ type Limits struct {
 // one must name that identity too. A row that publishes no identity can be
 // given rules only by address, or by "*" families. Rule data accepts visible
 // ASCII only in these values, and addresses as 0x + 40 hex.
+//
+// A key that breaks these rules (an empty Model, or anything but visible ASCII
+// in a value) cannot name any rule, not even a "*" family: lookups for it
+// answer unknown. Its row is not one the rules know nothing about yet, it is
+// one they can never describe, so check Valid before treating it as such
+// (Plan marks such a row as not servable).
 type RowKey struct {
 	Identity string
 	Model    string
 	Address  string
+}
+
+// Valid reports whether the key can name rules (see RowKey). Rule data can
+// only describe valid keys, so an invalid one is a caller's input to refuse
+// (the router reads identities from on-chain data it does not control), not a
+// row to serve as if no rule had been written for it yet.
+func (k RowKey) Valid() bool {
+	_, ok := k.norm()
+	return ok
 }
 
 // AnyIdentity, as a family's identity, makes it a model-family default that
@@ -908,7 +923,8 @@ type RowRules struct {
 }
 
 // ForRow returns the row's rules on endpoint ep. An invalid endpoint or key
-// gives a RowRules that answers unknown.
+// gives a RowRules that answers unknown; for a key, that is not "no rule
+// written yet" (see RowKey.Valid).
 func (r *Ruleset) ForRow(row RowKey, ep Endpoint) RowRules {
 	if r == nil || !validEndpoint(ep) {
 		return RowRules{}
