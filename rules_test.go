@@ -1869,3 +1869,32 @@ func TestRowKeyValid(t *testing.T) {
 		}
 	}
 }
+
+// Two deliveries of the same new bundle at once both succeed: the one that
+// loses the swap finds the bundle in force and has nothing to do. The hook
+// lands the second delivery between the first one's check and its swap.
+func TestStoreConcurrentSameBundle(t *testing.T) {
+	s, err := NewStore(BuiltinRules(), StoreOptions{Env: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bundle(2, "", `{"identity":"a","model":"m","params":{"stop":"supported"}}`)
+	var second error
+	fired := false
+	s.beforeSwap = func() {
+		if fired {
+			return
+		}
+		fired = true
+		second = s.LoadUnsigned(b) // completes and swaps first
+	}
+	if err := s.LoadUnsigned(b); err != nil {
+		t.Fatalf("first delivery, after losing the swap: %v", err)
+	}
+	if !fired || second != nil {
+		t.Fatalf("second delivery: fired %v err %v", fired, second)
+	}
+	if s.Rules().Version() != 2 {
+		t.Fatalf("version %d", s.Rules().Version())
+	}
+}
