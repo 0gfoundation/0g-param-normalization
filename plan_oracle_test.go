@@ -106,6 +106,10 @@ func oGenRow(r *rand.Rand, id string) string {
 	st("max_completion_tokens", "", "supported", "translate:max_tokens")
 	st("max_output_tokens", "", "supported")
 	st("top_k", "", "supported", "ignored", "rejected")
+	if s := oPick(r, "", "supported", "ignored", "rejected"); s != "" {
+		params["tool_choice"] = map[string]any{"auto": s, "required": oPick(r, "supported", "ignored")}
+	}
+	st("parallel_tool_calls", "", "supported", "ignored", "rejected")
 	b, _ := json.Marshal(params)
 	out := fmt.Sprintf(`{"identity":%q,"model":"m","params":%s}`, id, b)
 	if r.Intn(4) == 0 { // two sites that intersect
@@ -154,6 +158,22 @@ func oGenBody(r *rand.Rand) string {
 	maybe(0.2, "logprobs", func() any { return true })
 	maybe(0.2, "tools", func() any { return []any{map[string]any{"type": "function"}} })
 	maybe(0.15, "top_k", func() any { return 40 }) // judged after the budgets
+	if r.Float64() < 0.3 {
+		// Anthropic's object (on chat it is ?), with or without the member
+		tc := map[string]any{"type": oPick(r, "auto", "any")}
+		if r.Intn(2) == 0 {
+			tc["disable_parallel_tool_use"] = oPick(r, "true", "false", "str")
+			if tc["disable_parallel_tool_use"] == "true" {
+				tc["disable_parallel_tool_use"] = true
+			} else if tc["disable_parallel_tool_use"] == "false" {
+				tc["disable_parallel_tool_use"] = false
+			}
+		}
+		m["tool_choice"] = tc
+	} else if r.Float64() < 0.2 {
+		m["tool_choice"] = oPick(r, "auto", "required") // chat's string form
+	}
+	maybe(0.15, "parallel_tool_calls", func() any { return false })
 	maybe(0.1, "frobnicate", func() any { return 1 })
 	b, _ := json.Marshal(m)
 	return string(b)
@@ -254,14 +274,18 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 		}
 		var reach []bud
 		var rbP Value
-		ptcSent, tcRefusedDrop := false, ""
+		// parallel_tool_calls forwarded on messages: a refused tool_choice
+		// cannot be dropped (its object may carry the value), so it avoids
+		ptcSent := false
 		for _, v := range cls.Values {
-			do, tr, nr := oDecide(rr, v, opts.RequireParameters)
-			if v.Param == "parallel_tool_calls" && (do == Forward || do == Rewrite) {
+			if do, _, _ := oDecide(rr, v, opts.RequireParameters); v.Param == "parallel_tool_calls" && (do == Forward || do == Rewrite) {
 				ptcSent = true
 			}
-			if v.Param == "tool_choice" && do == Drop && rr.Lookup(v.Param, v.Class).Kind == StatusRejected {
-				tcRefusedDrop = v.Class
+		}
+		for _, v := range cls.Values {
+			do, tr, nr := oDecide(rr, v, opts.RequireParameters)
+			if ep == EndpointMessages && ptcSent && v.Param == "tool_choice" && do == Drop && rr.Lookup(v.Param, v.Class).Kind == StatusRejected {
+				do = Avoid
 			}
 			if do == Avoid {
 				av(v.Param, v.Class, nr, "decide")
@@ -287,17 +311,6 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 					rbP = v
 				}
 			}
-		}
-		if ep == EndpointMessages && ptcSent && tcRefusedDrop != "" {
-			// the refused tool_choice value cannot be removed while the object
-			// carries a forwarded disable_parallel_tool_use: avoid the row
-			for k, c := range o.changes {
-				if c == "drop tool_choice "+tcRefusedDrop {
-					o.changes = append(o.changes[:k], o.changes[k+1:]...)
-					break
-				}
-			}
-			av("tool_choice", tcRefusedDrop, false, "holder")
 		}
 		if opts.RefuseUnknownFields && len(cls.Unknown) > 0 {
 			av(cls.Unknown[0], "?", false, "unknown")

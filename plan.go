@@ -17,9 +17,11 @@ const (
 	// notify the caller (D15). The value sits in the body fields
 	// BodyFields(ep, Param) names, not always at Param (see BodyFields for
 	// fields that hold other values too). A translation writes its target
-	// field; when the request also sends that field itself (max_tokens and
-	// max_completion_tokens, a budget and the effort it becomes), the caller
-	// keeps one value there and notifies the other as rewritten or dropped.
+	// field, which the request may also send itself (max_completion_tokens
+	// rewritten to max_tokens beside a max_tokens; a thinking_budget becoming
+	// reasoning_effort beside a reasoning_effort): Plan does not judge that
+	// collision. The caller must not silently overwrite or drop either value;
+	// how it resolves one is the rewriter's decision (Step 4).
 	Rewrite Disposition = "rewrite"
 	// Drop: remove it and notify (D7), from the body fields
 	// BodyFields(ep, Param) names: a parameter may be read from a field of
