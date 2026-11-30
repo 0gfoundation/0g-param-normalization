@@ -15,7 +15,8 @@ import (
 // of the rules (the unit tests pin that reading); it guards how the branches
 // combine:
 // which rows are servable and truncated to what, every row's avoid set with
-// NoRule, the 400's value and Reason, Servable order and no mixed
+// NoRule, every Drop and Rewrite (with its translation), rows whose keys are
+// invalid, the 400's value and Reason, Servable order and no mixed
 // truncation. Per-case tests pin single branches; this pins how the branches
 // combine (row order, require_parameters, unknown fields, thinking off,
 // rows already unservable for another value), which review rounds kept
@@ -208,8 +209,10 @@ var oCap = map[string]bool{"max_tokens": true, "max_completion_tokens": true, "m
 type oRow struct {
 	servable bool
 	trunc    int64
+	invalid  bool
 	avoids   []oAvoid
 	reasons  []string
+	changes  []string // "drop param class" / "rewrite param class translation", one per value decided so
 }
 
 func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opts PlanOptions) ([]oRow, *RejectError) {
@@ -235,8 +238,12 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 	rb := make([]int64, len(rows))
 	hasRB := make([]bool, len(rows))
 	for i, row := range rows {
-		rr := rs.ForRow(row, ep)
 		o := &out[i]
+		if !row.Valid() {
+			o.invalid = true // not servable, no decisions
+			continue
+		}
+		rr := rs.ForRow(row, ep)
 		av := func(p, c string, nr bool, reason string) {
 			o.avoids = append(o.avoids, oAvoid{p, c, nr})
 			o.reasons = append(o.reasons, reason)
@@ -251,6 +258,12 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 			do, tr, nr := oDecide(rr, v, opts.RequireParameters)
 			if do == Avoid {
 				av(v.Param, v.Class, nr, "decide")
+			}
+			switch do {
+			case Drop:
+				o.changes = append(o.changes, "drop "+v.Param+" "+v.Class)
+			case Rewrite:
+				o.changes = append(o.changes, "rewrite "+v.Param+" "+v.Class+" "+tr)
 			}
 			if off || !oBudget[v.Param] || !v.HasNumber {
 				continue
@@ -341,11 +354,17 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 	if anyServ || len(rows) == 0 {
 		return out, nil
 	}
-	// 400: a (param,class) every row avoids, in first-seen order; else first row's first
+	// 400: a (param,class) every valid row avoids, in first-seen order; else
+	// the first valid row's first. No valid row: no 400 (ErrNoValidRows).
 	type pc [2]string
 	cnt := map[pc]int{}
 	var order []pc
+	valid := 0
 	for _, o := range out {
+		if o.invalid {
+			continue
+		}
+		valid++
 		seen := map[pc]bool{}
 		for _, a := range o.avoids {
 			k := pc{a.Param, a.Class}
@@ -360,9 +379,12 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 		}
 	}
 	for _, k := range order {
-		if cnt[k] == len(rows) {
+		if cnt[k] == valid {
 			return out, &RejectError{Param: k[0], Class: k[1]}
 		}
+	}
+	if valid == 0 {
+		return out, nil
 	}
 	return out, &RejectError{Param: order[0][0], Class: order[0][1]}
 }
@@ -377,6 +399,11 @@ func TestPlanAgainstOracle(t *testing.T) {
 		var keys []RowKey
 		for k := 0; k < nr; k++ {
 			id := fmt.Sprintf("r%d", k)
+			if r.Intn(10) == 0 {
+				// a key no rule can name (on-chain identities are free text)
+				keys = append(keys, RowKey{Identity: oPick(r, "阿里云", "r 1", "r\u212a"), Model: "m"})
+				continue
+			}
 			if r.Intn(6) == 0 {
 				keys = append(keys, RowKey{Identity: id, Model: "m"}) // no rules
 				continue
@@ -394,7 +421,8 @@ func TestPlanAgainstOracle(t *testing.T) {
 		opts := PlanOptions{RequireParameters: r.Intn(4) == 0, RefuseUnknownFields: r.Intn(5) == 0}
 		p, perr := Plan(rs, []byte(body), ep, keys, opts)
 		var re *RejectError
-		if perr != nil && !errors.As(perr, &re) {
+		noValid := errors.Is(perr, ErrNoValidRows)
+		if perr != nil && !errors.As(perr, &re) && !noValid {
 			t.Fatalf("err %v", perr)
 		}
 		n++
@@ -402,8 +430,23 @@ func TestPlanAgainstOracle(t *testing.T) {
 		bad := []string{}
 		for i, rp := range p.Rows {
 			o := want[i]
-			if rp.Servable != o.servable || rp.TruncateTo != o.trunc {
-				bad = append(bad, fmt.Sprintf("row %d servable %v/%v trunc %d/%d", i, rp.Servable, o.servable, rp.TruncateTo, o.trunc))
+			if rp.Servable != o.servable || rp.TruncateTo != o.trunc || rp.InvalidKey != o.invalid {
+				bad = append(bad, fmt.Sprintf("row %d servable %v/%v trunc %d/%d invalid %v/%v", i, rp.Servable, o.servable, rp.TruncateTo, o.trunc, rp.InvalidKey, o.invalid))
+			}
+			if o.invalid && len(rp.Decisions) > 0 {
+				bad = append(bad, fmt.Sprintf("row %d: invalid key with decisions", i))
+			}
+			var gotCh []string
+			for _, d := range rp.Decisions {
+				switch d.Do {
+				case Drop:
+					gotCh = append(gotCh, "drop "+d.Param+" "+d.Class)
+				case Rewrite:
+					gotCh = append(gotCh, "rewrite "+d.Param+" "+d.Class+" "+d.Translation)
+				}
+			}
+			if strings.Join(gotCh, ";") != strings.Join(o.changes, ";") {
+				bad = append(bad, fmt.Sprintf("row %d drop/rewrite got %v want %v", i, gotCh, o.changes))
 			}
 			var got []oAvoid
 			for _, d := range rp.Decisions {
@@ -425,6 +468,15 @@ func TestPlanAgainstOracle(t *testing.T) {
 			if s(got) != s(o.avoids) {
 				bad = append(bad, fmt.Sprintf("row %d avoids got %s want %s (%v)", i, s(got), s(o.avoids), o.reasons))
 			}
+		}
+		allInvalid := len(keys) > 0
+		for _, o := range want {
+			if !o.invalid {
+				allInvalid = false
+			}
+		}
+		if noValid != allInvalid {
+			bad = append(bad, fmt.Sprintf("ErrNoValidRows %v, every key invalid %v", noValid, allInvalid))
 		}
 		if (re == nil) != (wre == nil) || (re != nil && (re.Param != wre.Param || re.Class != wre.Class)) {
 			bad = append(bad, fmt.Sprintf("reject got %+v want %+v", re, wre))

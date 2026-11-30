@@ -1,8 +1,10 @@
 package paramnorm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"reflect"
 	"strings"
 	"testing"
@@ -1960,4 +1962,127 @@ func TestLimitsAvoidsOnEveryRow(t *testing.T) {
 	if err != nil || p.Rows[0].Servable || p.Rows[0].TruncateTo != 0 || !p.Rows[1].Servable {
 		t.Errorf("budget row too small while another fits: %+v err %v", p.Rows, err)
 	}
+}
+
+func TestPlanInvalidRowKeys(t *testing.T) {
+	rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"temperature":"rejected","max_tokens":{"limits":{"max":100}}}}`))
+	body := []byte(`{"model":"m","temperature":0.5,"max_tokens":500,"messages":[]}`)
+	bad := RowKey{Identity: "阿里云", Model: "m"}
+	empty := RowKey{Identity: "a"}
+
+	// Alone, an invalid row is no 400: nothing was judged.
+	for _, k := range []RowKey{bad, empty} {
+		p, err := Plan(rs, body, EndpointChat, []RowKey{k}, PlanOptions{})
+		if !errors.Is(err, ErrNoValidRows) {
+			t.Fatalf("%+v: err %v, want ErrNoValidRows", k, err)
+		}
+		if len(p.Rows) != 1 || p.Rows[0].Servable || !p.Rows[0].InvalidKey || len(p.Rows[0].Decisions) != 0 {
+			t.Fatalf("%+v: row plan %+v", k, p.Rows)
+		}
+	}
+
+	// Beside a valid row it is never servable, and never read as "fits any
+	// cap": the valid row is truncated, not avoided in its favour.
+	good := RowKey{Identity: "a", Model: "m"}
+	p, err := Plan(rs, body, EndpointChat, []RowKey{bad, good}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Rows[0].Servable || !p.Rows[0].InvalidKey {
+		t.Fatalf("invalid row: %+v", p.Rows[0])
+	}
+	if !p.Rows[1].Servable || p.Rows[1].TruncateTo != 100 {
+		t.Fatalf("valid row: %+v", p.Rows[1])
+	}
+	if sv := p.Servable(); len(sv) != 1 || sv[0].Row != good {
+		t.Fatalf("servable %+v", sv)
+	}
+
+	// The 400 names what the valid rows avoid; invalid rows do not dilute it.
+	other := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"stop":"rejected"}}`))
+	_, err = Plan(other, []byte(`{"model":"m","stop":"x","messages":[]}`), EndpointChat, []RowKey{bad, good}, PlanOptions{})
+	var re *RejectError
+	if !errors.As(err, &re) || re.Param != "stop" {
+		t.Fatalf("err %v, want a 400 naming stop", err)
+	}
+}
+
+func TestBodyFieldsDisableParallelToolUse(t *testing.T) {
+	body := []byte(`{"model":"m","max_tokens":10,"messages":[],"tools":[{"name":"f","input_schema":{}}],"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`)
+	cls, err := Classify(body, EndpointMessages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v *Value
+	for i := range cls.Values {
+		if cls.Values[i].Param == "parallel_tool_calls" {
+			v = &cls.Values[i]
+		}
+	}
+	if v == nil || v.Class != ClassPresent {
+		t.Fatalf("values %+v", cls.Values)
+	}
+	got := BodyFields(EndpointMessages, v.Param)
+	want := []string{"parallel_tool_calls", "tool_choice.disable_parallel_tool_use"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("BodyFields %v, want %v", got, want)
+	}
+	if got := BodyFields(EndpointChat, "parallel_tool_calls"); len(got) != 1 || got[0] != "parallel_tool_calls" {
+		t.Fatalf("chat: %v", got)
+	}
+}
+
+// Every value Classify judges is found in the body at one of the fields
+// BodyFields names, so a caller acting on a Drop or Rewrite finds it.
+func TestBodyFieldsLocateEveryValue(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	extra := []string{
+		`{"model":"m","max_tokens":10,"messages":[],"tool_choice":{"type":"any","disable_parallel_tool_use":true}}`,
+		`{"model":"m","max_tokens":10,"messages":[],"parallel_tool_calls":false,"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`,
+	}
+	eps := []Endpoint{EndpointChat, EndpointMessages, EndpointResponses}
+	for i := 0; i < 3000+len(extra); i++ {
+		var body string
+		ep := eps[r.Intn(3)]
+		if i < len(extra) {
+			body, ep = extra[i], EndpointMessages
+		} else {
+			body = oGenBody(r)
+		}
+		var top map[string]any
+		if json.Unmarshal([]byte(body), &top) != nil {
+			continue
+		}
+		cls, err := Classify([]byte(body), ep)
+		if err != nil {
+			continue
+		}
+		for _, v := range cls.Values {
+			if v.Class == ClassUnknown {
+				continue // refused everywhere; a case variant sits under another spelling
+			}
+			found := false
+			for _, f := range BodyFields(ep, v.Param) {
+				if hasPath(top, f) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("ep %s body %s: %s (%s) at none of %v", ep, body, v.Param, v.Class, BodyFields(ep, v.Param))
+			}
+		}
+	}
+}
+
+func hasPath(obj map[string]any, path string) bool {
+	head, rest, nested := strings.Cut(path, ".")
+	v, ok := obj[head]
+	if !ok {
+		return false
+	}
+	if !nested {
+		return true
+	}
+	m, ok := v.(map[string]any)
+	return ok && hasPath(m, rest)
 }

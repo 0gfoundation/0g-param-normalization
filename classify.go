@@ -13,7 +13,8 @@ import (
 )
 
 // Value is one parameter value a request carries, in the catalog's terms: the
-// parameter's name (dotted for a container member) and its value class.
+// parameter's name (dotted for a container member) and its value class. The
+// name is not always where the body carries it: see BodyFields.
 // Number holds the value when it is a whole number (HasNumber); Plan reads it
 // for the output cap and thinking budgets only.
 type Value struct {
@@ -21,6 +22,19 @@ type Value struct {
 	Class     string
 	Number    int64
 	HasNumber bool
+}
+
+// BodyFields returns the body fields, as dotted paths from the top level,
+// that a request on endpoint ep sends parameter param in. A caller acting on
+// a Drop or Rewrite decision acts on each one present. Almost always that is
+// the parameter's own name; on /v1/messages, parallel_tool_calls is also read
+// from Anthropic's tool_choice.disable_parallel_tool_use (true there is
+// parallel_tool_calls false), and both spellings fold into one Value.
+func BodyFields(ep Endpoint, param string) []string {
+	if ep == EndpointMessages && param == "parallel_tool_calls" {
+		return []string{"parallel_tool_calls", "tool_choice.disable_parallel_tool_use"}
+	}
+	return []string{param}
 }
 
 // ClassUnknown is the class of a value the catalog has no class for (a tool
