@@ -83,7 +83,10 @@ The data is JSON (`rules/builtin.json` is compiled in):
   (identity, model), each row's final answer goes on its own `address`
   entries.
 - `ForRow(row, endpoint)` merges a row's families once; Plan asks it for every
-  parameter of a request.
+  parameter of a request. `RowKey.Valid` tells whether a row rule can be
+  written for a key at all (an identity rule data accepts, or with none an
+  address it accepts; a model without `*`; visible ASCII): Plan never serves
+  a row whose key is invalid, rather than read it as "no rule written yet".
 - Families give defaults by model-id pattern (`*` matches any characters);
   `"identity": "*"` families hold on every upstream and apply first. Among
   matching families of one layer the most specific pattern decides (two

@@ -41,6 +41,8 @@ type Store struct {
 	cur   atomic.Pointer[storeState]
 	env   string
 	floor uint64
+	// beforeSwap, when set (tests only), runs just before each swap attempt.
+	beforeSwap func()
 }
 
 // storeState is what a Store serves. initial marks the bundle the Store was
@@ -118,8 +120,9 @@ func (s *Store) Rules() *Ruleset {
 
 // Loaded reports whether a bundle has been loaded (Load or LoadUnsigned)
 // since the Store was made. Until then it serves its initial bundle, or no
-// rules at all when that is below MinVersion, and Rules() looks the same
-// either way: a caller that is about to enforce rules can check Loaded first,
+// rules at all when that is below MinVersion; Loaded is the plain signal for
+// "nothing delivered yet" (Rules() is nil, or the initial bundle with env
+// "any"): a caller that is about to enforce rules can check Loaded first,
 // and refuse to enable enforcement or raise an alert, rather than refuse
 // requests because nothing was ever delivered.
 func (s *Store) Loaded() bool {
@@ -195,6 +198,9 @@ func (s *Store) replace(bundle []byte) error {
 		}
 		if old != nil && !old.initial && rs.version <= old.rs.version {
 			return fmt.Errorf("%w: version %d is not above %d, the version in force", ErrStaleRules, rs.version, old.rs.version)
+		}
+		if s.beforeSwap != nil {
+			s.beforeSwap()
 		}
 		if s.cur.CompareAndSwap(old, next) {
 			return nil
