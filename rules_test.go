@@ -1949,3 +1949,28 @@ func TestStoreConcurrentSameBundle(t *testing.T) {
 		t.Fatalf("version %d", s.Rules().Version())
 	}
 }
+
+// thinking.type may translate between the two thinking-on modes, and only
+// those: off never becomes a mode, and no other "thinking:" name exists.
+func TestThinkingModeTranslations(t *testing.T) {
+	ok := []string{
+		`"thinking.type":{"enabled":"translate:thinking:adaptive"}`,
+	}
+	for _, p := range ok {
+		if _, err := ParseRules(bundle(1, "", `{"identity":"a","model":"m","params":{`+p+`}}`)); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	bad := []string{
+		`"thinking.type":{"adaptive":"translate:thinking:enabled"}`, // one way: adaptive sends no budget
+		`"thinking.type":{"disabled":"translate:thinking:adaptive"}`,
+		`"thinking.type":{"enabled":"translate:thinking:enabled"}`,
+		`"thinking.type":{"enabled":"translate:thinking:disabled"}`,
+		`"reasoning_effort":{"high":"translate:thinking:adaptive"}`,
+	}
+	for _, p := range bad {
+		if _, err := ParseRules(bundle(1, "", `{"identity":"a","model":"m","params":{`+p+`}}`)); err == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+}

@@ -112,7 +112,8 @@ func TestDecideTable(t *testing.T) {
 	rr := rowRules(t, `{"identity":"a","model":"m","params":{
 		"temperature":"ignored","top_k":"rejected","seed":"supported",
 		"logprobs":"ignored","n":"rejected","stop":"supported",
-		"reasoning_effort":{"none":"translate:enable_thinking","medium":"translate:level:high","high":"supported"}}}`)
+		"reasoning_effort":{"none":"translate:enable_thinking","medium":"translate:level:high","high":"supported"},
+		"thinking.type":{"enabled":"translate:thinking:adaptive","adaptive":"supported"}}}`)
 	cases := []struct {
 		v      Value
 		strict bool
@@ -132,6 +133,8 @@ func TestDecideTable(t *testing.T) {
 		{Value{Param: "reasoning_effort", Class: "medium"}, false, Rewrite}, // level approximation
 		{Value{Param: "reasoning_effort", Class: "medium"}, true, Avoid},    // ... not under require_parameters
 		{Value{Param: "reasoning_effort", Class: "none"}, true, Rewrite},    // a respelling still applies
+		{Value{Param: "thinking.type", Class: "enabled"}, false, Rewrite},   // another thinking-on mode
+		{Value{Param: "thinking.type", Class: "enabled"}, true, Avoid},      // ... an approximation under require_parameters
 		{Value{Param: "reasoning_effort", Class: "low"}, false, Avoid},      // unknown translate class
 		{Value{Param: "user", Class: ClassPresent}, true, Forward},          // passthrough
 		{Value{Param: "tools", Class: ClassUnknown}, false, Avoid},          // a class the catalog lacks
@@ -2197,4 +2200,30 @@ func hasPath(obj map[string]any, path string) bool {
 	}
 	m, ok := v.(map[string]any)
 	return ok && hasPath(m, rest)
+}
+
+// A thinking.type that becomes adaptive takes its budget away: the budget no
+// longer reaches the upstream, so it neither avoids nor truncates the row.
+func TestPlanBudgetGoesWithAdaptive(t *testing.T) {
+	rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{
+		"thinking.type":{"enabled":"translate:thinking:adaptive"},"thinking.budget_tokens":"supported",
+		"max_tokens":{"limits":{"max":8000}}}}`))
+	// over the cap, so it is cut: the cut would leave less than AnswerRoom above
+	// a budget that reached the upstream
+	body := []byte(`{"max_tokens":20000,"thinking":{"type":"enabled","budget_tokens":7900}}`)
+	p, err := Plan(rs, body, EndpointMessages, []RowKey{{Identity: "a", Model: "m"}}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Rows[0].Servable || p.Rows[0].TruncateTo != 8000 {
+		t.Fatalf("the budget goes with adaptive: want servable, cut to 8000; got %+v", p.Rows[0])
+	}
+	// the same budget on a row that keeps "enabled" leaves too little room (AnswerRoom)
+	rs2 := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{
+		"thinking.type":{"enabled":"supported"},"thinking.budget_tokens":"supported",
+		"max_tokens":{"limits":{"max":8000}}}}`))
+	p, _ = Plan(rs2, body, EndpointMessages, []RowKey{{Identity: "a", Model: "m"}}, PlanOptions{})
+	if p.Rows[0].Servable {
+		t.Fatalf("without the switch the budget still counts: want avoided; got %+v", p.Rows[0])
+	}
 }

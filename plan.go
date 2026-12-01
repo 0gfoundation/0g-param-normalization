@@ -146,8 +146,9 @@ func Decide(rr RowRules, v Value, opts PlanOptions) Decision {
 		d.Do = Forward
 	case StatusTranslate:
 		d.Translation = d.Status.Translation
-		if opts.RequireParameters && strings.HasPrefix(d.Translation, TranslationLevelPrefix) {
-			d.Do, d.Reason = Avoid, "a level approximation under require_parameters"
+		if opts.RequireParameters && (strings.HasPrefix(d.Translation, TranslationLevelPrefix) ||
+			strings.HasPrefix(d.Translation, TranslationThinkingModePrefix)) {
+			d.Do, d.Reason = Avoid, "an approximation (another level or thinking mode) under require_parameters"
 		} else {
 			d.Do = Rewrite
 		}
@@ -289,11 +290,22 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 		rp := RowPlan{Row: row, Servable: true}
 		var rowBudget *Value
 		asBudget := map[string]bool{} // budget spellings that reach this row's upstream as a budget
+		decs := make([]Decision, len(cls.Values))
+		toAdaptive := false // thinking.type becomes adaptive, which takes no budget: thinking.budget_tokens goes with it
 		for j, v := range cls.Values {
-			d := Decide(rr, v, opts)
+			decs[j] = Decide(rr, v, opts)
+			if v.Param == "thinking.type" && decs[j].Do == Rewrite && decs[j].Translation == TranslationThinkingModePrefix+"adaptive" {
+				toAdaptive = true
+			}
+		}
+		for j, v := range cls.Values {
+			d := decs[j]
 			rp.Decisions = append(rp.Decisions, d)
 			if d.Do == Avoid {
 				rp.Servable = false
+			}
+			if toAdaptive && v.Param == "thinking.budget_tokens" {
+				continue
 			}
 			if !thinkingOff && budgetParams[v.Param] && v.HasNumber && reachesAsBudget(d) {
 				asBudget[v.Param] = true

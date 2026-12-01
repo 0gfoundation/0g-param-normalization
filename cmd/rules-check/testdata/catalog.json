@@ -776,7 +776,8 @@
         "enabled": [
           "reasoning_effort",
           "enable_thinking",
-          "chat_template_kwargs"
+          "chat_template_kwargs",
+          "thinking:adaptive"
         ]
       }
     },
