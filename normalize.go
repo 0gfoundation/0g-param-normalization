@@ -72,20 +72,33 @@ const (
 	// StepRequestProfile: values the row's request profile does not accept
 	// (Options.Drop).
 	StepRequestProfile Step = "request_profile"
+	// StepRules: a row's rules carried out by Apply (Plan's Drop and Rewrite
+	// decisions): From is the value's class.
+	StepRules Step = "rules"
 )
 
-// Change is one thing Normalize did (or, in DryRun, would do) to the request.
+// Change is one thing Normalize did (or, in DryRun, would do) to the request,
+// or one change Apply made (Step StepRules).
 type Change struct {
-	// Step is the part of Normalize that produced the change.
+	// Step is the part of Normalize that produced the change, or StepRules
+	// for Apply.
 	Step Step
-	// Param is the parameter's dotted path in the body, e.g. "thinking.display".
+	// Param is the parameter's dotted path in the body, e.g.
+	// "thinking.display". For StepRules it is the catalog's parameter name,
+	// which BodyFields maps to the fields changed (on messages a dropped
+	// parallel_tool_calls may be tool_choice.disable_parallel_tool_use), or,
+	// for a member a translation removed with it, that member's path as sent
+	// (thinking.<member>, catalog name or not).
 	Param  string
 	Action Action
 	// From is the original value, when reported. For ActionNotInjected it is
-	// the estimated prompt size in tokens that left no room for the cap.
+	// the estimated prompt size in tokens that left no room for the cap. For
+	// StepRules it is the value's class.
 	From string
 	// To is the new name (ActionTranslated) or value (ActionCapped,
-	// ActionInjected, ActionNotInjected).
+	// ActionInjected, ActionNotInjected). For a StepRules translation it is
+	// what the value became: a level ("high"), a switch written off
+	// ("enable_thinking:off"), or a thinking mode ("adaptive").
 	To string
 }
 

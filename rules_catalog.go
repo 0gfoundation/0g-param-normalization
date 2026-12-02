@@ -285,8 +285,10 @@ var catalog = map[string]paramSpec{
 			"between_tools": {"thinking"},
 			// thinking on in the adaptive mode: Anthropic models from 4.6 on
 			// refuse "enabled" with a budget and take "adaptive"; the budget
-			// goes with the switch (Plan stops counting it). One way only: an
-			// adaptive request carries no budget, which "enabled" requires.
+			// goes with the switch (Plan does not judge it, Apply drops it).
+			// Messages only: elsewhere Plan avoids the row for it. One way
+			// only: an adaptive request carries no budget, which "enabled"
+			// requires.
 			"enabled": {"reasoning_effort", "enable_thinking", "chat_template_kwargs", TranslationThinkingModePrefix + "adaptive"},
 		},
 	},

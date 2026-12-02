@@ -1,0 +1,797 @@
+package paramnorm
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+var applyKey = RowKey{Identity: "a", Model: "m"}
+
+// A chat row with drops, level and switch translations, a refusal and a cap.
+const applyRow = `{"identity":"a","model":"m","params":{
+	"temperature":"ignored",
+	"top_k":"supported",
+	"reasoning_effort":{"medium":"translate:level:high","none":"translate:enable_thinking","high":"supported"},
+	"chat_template_kwargs.enable_thinking":{"false":"translate:enable_thinking","true":"supported"},
+	"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"},
+	"enable_thinking":{"false":"supported","true":"supported"},
+	"thinking.type":{"between_tools":"translate:thinking","disabled":"translate:reasoning_effort"},
+	"logprobs":"rejected",
+	"max_tokens":{"limits":{"max":1000}}}}`
+
+// planApply plans body for the one row in rows and applies its plan.
+func planApply(t *testing.T, rows string, ep Endpoint, body string, opts PlanOptions) ApplyResult {
+	t.Helper()
+	return planApplyKey(t, rows, ep, body, opts, applyKey)
+}
+
+func planApplyKey(t *testing.T, rows string, ep Endpoint, body string, opts PlanOptions, key RowKey) ApplyResult {
+	t.Helper()
+	rs := mustParse(t, bundle(1, "", rows))
+	p, err := Plan(rs, []byte(body), ep, []RowKey{key}, opts)
+	var reject *RejectError
+	if err != nil && !errors.As(err, &reject) {
+		t.Fatalf("Plan: %v", err)
+	}
+	res, err := Apply([]byte(body), ep, p.Rows[0])
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	return res
+}
+
+func changeStrings(r ApplyResult) []string {
+	var out []string
+	for _, c := range r.Changes {
+		if c.Step != StepRules {
+			out = append(out, "wrong step "+string(c.Step))
+		}
+		switch c.Action {
+		case ActionTranslated:
+			out = append(out, c.Param+":"+c.From+"->"+c.To)
+		case ActionDropped:
+			out = append(out, c.Param)
+		default:
+			out = append(out, "action "+string(c.Action))
+		}
+	}
+	return out
+}
+
+func skippedStrings(r ApplyResult) []string {
+	var out []string
+	for _, d := range r.Skipped {
+		out = append(out, d.Param+":"+d.Class)
+	}
+	return out
+}
+
+func decodeObj(t *testing.T, b []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, b)
+	}
+	return m
+}
+
+// unchanged checks Apply returned the body as it came and reported nothing.
+func unchanged(t *testing.T, body string, r ApplyResult) {
+	t.Helper()
+	if string(r.Body) != body {
+		t.Errorf("body changed:\n got %s\nwant %s", r.Body, body)
+	}
+	if r.Changed() {
+		t.Errorf("changes reported: %v", changeStrings(r))
+	}
+}
+
+func TestApplyDropsIgnoredValues(t *testing.T) {
+	r := planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"temperature":0.3,"top_k":5}`, PlanOptions{})
+	m := decode(t, r.Body)
+	if _, ok := m["temperature"]; ok {
+		t.Error("temperature kept")
+	}
+	if m["top_k"] != float64(5) {
+		t.Error("a supported value must stay")
+	}
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"temperature"}) {
+		t.Errorf("changes %v", got)
+	}
+	if c := r.Changes[0]; c.Action != ActionDropped || c.From != ClassPresent {
+		t.Errorf("change %+v", c)
+	}
+}
+
+func TestApplyTranslatesLevels(t *testing.T) {
+	r := planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"reasoning_effort":"medium"}`, PlanOptions{})
+	if decode(t, r.Body)["reasoning_effort"] != "high" {
+		t.Errorf("body %s", r.Body)
+	}
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"reasoning_effort:medium->high"}) {
+		t.Errorf("changes %v", got)
+	}
+	body := `{"model":"m","messages":[],"reasoning_effort":"high"}`
+	unchanged(t, body, planApply(t, applyRow, EndpointChat, body, PlanOptions{}))
+}
+
+func TestApplyTranslatesThinkingOff(t *testing.T) {
+	// a template switch off -> the top-level switch the row reads; the rest of the container stays
+	r := planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"chat_template_kwargs":{"enable_thinking":false,"other":1}}`, PlanOptions{})
+	m := decode(t, r.Body)
+	if m["enable_thinking"] != false || !reflect.DeepEqual(m["chat_template_kwargs"], map[string]any{"other": float64(1)}) {
+		t.Errorf("body %s", r.Body)
+	}
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"chat_template_kwargs.enable_thinking:false->enable_thinking:off"}) {
+		t.Errorf("changes %v", got)
+	}
+
+	// reasoning_effort none -> enable_thinking false
+	m = decode(t, planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"reasoning_effort":"none"}`, PlanOptions{}).Body)
+	if _, ok := m["reasoning_effort"]; ok || m["enable_thinking"] != false {
+		t.Errorf("none: %v", m)
+	}
+
+	// chat_template_kwargs.thinking false -> reasoning_effort none; the empty container goes
+	m = decode(t, planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"chat_template_kwargs":{"thinking":false}}`, PlanOptions{}).Body)
+	if _, ok := m["chat_template_kwargs"]; ok || m["reasoning_effort"] != "none" {
+		t.Errorf("ctk thinking: %v", m)
+	}
+
+	// thinking.type between_tools is not off: sent as it came, reported skipped
+	body := `{"model":"m","thinking":{"type":"between_tools"},"messages":[]}`
+	r = planApply(t, applyRow, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"thinking.type:between_tools"}) {
+		t.Errorf("skipped %v", got)
+	}
+
+	// thinking disabled -> reasoning_effort none: the whole thinking object goes
+	m = decode(t, planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"thinking":{"type":"disabled","display":"omitted","budget_tokens":1024}}`, PlanOptions{}).Body)
+	if _, ok := m["thinking"]; ok || m["reasoning_effort"] != "none" {
+		t.Errorf("thinking disabled: %v", m)
+	}
+}
+
+func TestApplyTargetAlreadySent(t *testing.T) {
+	// the target already says off: only the source goes
+	r := planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"reasoning_effort":"none","enable_thinking":false}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","messages":[],"enable_thinking":false}` || len(r.Changes) != 1 {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+	// the target says something else: both stay as sent
+	body := `{"model":"m","messages":[],"reasoning_effort":"none","enable_thinking":true}`
+	r = planApply(t, applyRow, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"reasoning_effort:none"}) {
+		t.Errorf("skipped %v", got)
+	}
+}
+
+func TestApplyTargetAlreadyOffTakesTheWholeThinking(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"disabled":"translate:enable_thinking"},"enable_thinking":{"false":"supported"}}}`
+	r := planApply(t, row, EndpointChat, `{"model":"m","thinking":{"type":"disabled","budget_tokens":1024},"enable_thinking":false}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","enable_thinking":false}` ||
+		!reflect.DeepEqual(changeStrings(r), []string{"thinking.type:disabled->enable_thinking:off", "thinking.budget_tokens"}) {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+}
+
+func TestApplyConflictingTargetLeftAsSent(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:reasoning_effort"},"reasoning_effort":{"low":"supported"}}}`
+	body := `{"model":"m","enable_thinking":false,"reasoning_effort":"low"}`
+	r := planApply(t, row, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"enable_thinking:false"}) {
+		t.Errorf("skipped %v", got)
+	}
+}
+
+func TestApplyBothEffortSpellingsOnChatNotTranslated(t *testing.T) {
+	body := `{"model":"m","reasoning_effort":"medium","reasoning":{"effort":"medium"}}`
+	unchanged(t, body, planApply(t, applyRow, EndpointChat, body, PlanOptions{}))
+}
+
+func TestApplyOffContradictedElsewhereLeftAsSent(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"disabled":"translate:enable_thinking"},"reasoning_effort":{"high":"supported","none":"supported"},"enable_thinking":{"true":"supported","false":"supported"}}}`
+	for _, body := range []string{
+		`{"model":"m","thinking":{"type":"disabled"},"reasoning_effort":"high"}`,
+		`{"model":"m","thinking":{"type":"disabled"},"reasoning":{"effort":"low"}}`,
+		`{"model":"m","thinking":{"type":"disabled"},"chat_template_kwargs":{"enable_thinking":true}}`,
+		`{"model":"m","thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`,
+		`{"model":"m","thinking":{"type":"disabled"},"chat_template_kwargs":{"reasoning_effort":"high"}}`,
+	} {
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		unchanged(t, body, r)
+		if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"thinking.type:disabled"}) {
+			t.Errorf("%s: skipped %v", body, got)
+		}
+	}
+	// an off elsewhere is no contradiction
+	r := planApply(t, row, EndpointChat, `{"model":"m","thinking":{"type":"disabled"},"reasoning_effort":"none"}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","reasoning_effort":"none","enable_thinking":false}` {
+		t.Errorf("body %s", r.Body)
+	}
+	// a level elsewhere contradicts a reasoning_effort none too
+	const row2 = `{"identity":"a","model":"m","params":{"reasoning_effort":{"none":"translate:enable_thinking"},"thinking.type":{"adaptive":"supported"}}}`
+	body := `{"model":"m","reasoning_effort":"none","thinking":{"type":"adaptive"}}`
+	unchanged(t, body, planApply(t, row2, EndpointChat, body, PlanOptions{}))
+}
+
+func TestApplyTargetContainerNotAnObject(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"reasoning_effort":{"none":"translate:chat_template_kwargs"}}}`
+	// null counts as not sent: the container is created
+	r := planApply(t, row, EndpointChat, `{"model":"m","chat_template_kwargs":null,"reasoning_effort":"none"}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","chat_template_kwargs":{"enable_thinking":false}}` || len(r.Changes) != 1 {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+	// [] cannot take the member: the source stays (Plan avoids a container
+	// sent as a non-object anyway; Apply must not half-apply)
+	doc, err := parseDoc([]byte(`{"chat_template_kwargs":[],"reasoning_effort":"none"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Decision{Value: Value{Param: "reasoning_effort", Class: "none"}, Do: Rewrite, Translation: "chat_template_kwargs"}
+	if _, ok := doc.translate(EndpointChat, d); ok {
+		t.Error("written into a non-object container")
+	}
+	out, _ := doc.marshal()
+	if string(out) != `{"chat_template_kwargs":[],"reasoning_effort":"none"}` {
+		t.Errorf("half applied: %s", out)
+	}
+}
+
+func TestApplyOnlyOffBecomesOff(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"true":"translate:thinking"}}}`
+	body := `{"model":"m","enable_thinking":true}`
+	r := planApply(t, row, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if len(r.Skipped) != 1 {
+		t.Errorf("skipped %v", skippedStrings(r))
+	}
+}
+
+func TestApplyOutputCapSentAsItCame(t *testing.T) {
+	// D10 (cutting to the row's cap) is not applied: over the limit, as sent.
+	for _, ep := range []Endpoint{EndpointChat, EndpointMessages, EndpointResponses} {
+		body := `{"model":"m","messages":[],"max_tokens":5000,"max_completion_tokens":5000,"max_output_tokens":5000}`
+		unchanged(t, body, planApply(t, applyRow, ep, body, PlanOptions{}))
+	}
+}
+
+func TestApplyLeavesTheRestAlone(t *testing.T) {
+	// refused (routing's business), no rule, passthrough: the body as it came
+	body := `{"model":"m","messages":[{"role":"user","content":"a <b> & c"}],"logprobs":true,"seed":7, "n":1}`
+	r := planApply(t, applyRow, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if &r.Body[0] != &[]byte(body)[0] && string(r.Body) != body {
+		t.Error("unchanged body must be returned as it came")
+	}
+	// fields keep their order and bytes (no HTML escaping)
+	r = planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[{"role":"user","content":"a <b> & c"}],"temperature":1}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","messages":[{"role":"user","content":"a <b> & c"}]}` {
+		t.Errorf("body %s", r.Body)
+	}
+	// a row with no rules at all
+	body = `{"model":"x","temperature":1}`
+	unchanged(t, body, planApplyKey(t, applyRow, EndpointChat, body, PlanOptions{}, RowKey{Identity: "other", Model: "x"}))
+}
+
+func TestApplyRequireParametersDropsNothing(t *testing.T) {
+	body := `{"model":"m","messages":[],"temperature":0.3}`
+	unchanged(t, body, planApply(t, applyRow, EndpointChat, body, PlanOptions{RequireParameters: true}))
+}
+
+func TestApplyInvalidKeyChangesNothing(t *testing.T) {
+	body := `{"model":"m","temperature":0.3}`
+	r, err := Apply([]byte(body), EndpointChat, RowPlan{InvalidKey: true, Decisions: []Decision{{Value: Value{Param: "temperature", Class: ClassPresent}, Status: Status{Kind: StatusIgnored}, Do: Drop}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged(t, body, r)
+}
+
+func TestApplyUnknownStatusNeverActs(t *testing.T) {
+	// a hand-built decision with no rule behind it is not acted on
+	body := `{"model":"m","temperature":0.3}`
+	r, err := Apply([]byte(body), EndpointChat, RowPlan{Decisions: []Decision{{Value: Value{Param: "temperature", Class: ClassPresent}, Do: Drop}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged(t, body, r)
+}
+
+func TestApplyNotAnObject(t *testing.T) {
+	rp := RowPlan{Decisions: []Decision{{Value: Value{Param: "temperature", Class: ClassPresent}, Status: Status{Kind: StatusIgnored}, Do: Drop}}}
+	for _, body := range []string{`[1]`, `{"temperature":1} x`, `{"temperature":1`, ``} {
+		r, err := Apply([]byte(body), EndpointChat, rp)
+		if err == nil {
+			t.Errorf("%q: no error", body)
+		}
+		if string(r.Body) != body || r.Changed() {
+			t.Errorf("%q: body %q changes %v", body, r.Body, changeStrings(r))
+		}
+	}
+}
+
+func TestApplyMessagesParallelToolUse(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"parallel_tool_calls":"ignored","tool_choice":{"auto":"supported","none":"supported"}}}`
+	tools := `"tools":[{"name":"f","input_schema":{}}]`
+	// only the member goes when parallel_tool_calls lives in tool_choice
+	r := planApply(t, row, EndpointMessages, `{"model":"m","messages":[],`+tools+`,"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`, PlanOptions{})
+	if !reflect.DeepEqual(decode(t, r.Body)["tool_choice"], map[string]any{"type": "auto"}) {
+		t.Errorf("body %s", r.Body)
+	}
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"parallel_tool_calls"}) {
+		t.Errorf("changes %v", got)
+	}
+	// both fields sent: both go, one change
+	r = planApply(t, row, EndpointMessages, `{"model":"m","messages":[],`+tools+`,"parallel_tool_calls":false,"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","messages":[],`+tools+`,"tool_choice":{"type":"auto"}}` {
+		t.Errorf("body %s", r.Body)
+	}
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"parallel_tool_calls"}) {
+		t.Errorf("changes %v", got)
+	}
+}
+
+func TestApplyMessagesToolChoiceCarryingAForwardedValueStays(t *testing.T) {
+	tools := `"tools":[{"name":"f","input_schema":{}}]`
+	// tool_choice auto ignored, parallel_tool_calls supported: dropping
+	// tool_choice would turn parallel tool use back on. Plan avoids the row
+	// then (a refused holder carrying a forwarded member); Apply on its own
+	// keeps the object either way.
+	for _, row := range []string{
+		`{"identity":"a","model":"m","params":{"tool_choice":{"auto":"ignored"},"parallel_tool_calls":"supported"}}`,
+		`{"identity":"a","model":"m","params":{"tool_choice":{"auto":"ignored"}}}`, // no rule: forwarded as today
+	} {
+		body := `{"model":"m","messages":[],` + tools + `,"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}`
+		unchanged(t, body, planApply(t, row, EndpointMessages, body, PlanOptions{}))
+	}
+	// without the member it goes
+	r := planApply(t, `{"identity":"a","model":"m","params":{"tool_choice":{"auto":"ignored"},"parallel_tool_calls":"supported"}}`,
+		EndpointMessages, `{"model":"m","messages":[],`+tools+`,"tool_choice":{"type":"auto"}}`, PlanOptions{})
+	if strings.Contains(string(r.Body), "tool_choice") || !reflect.DeepEqual(changeStrings(r), []string{"tool_choice"}) {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+	// parallel_tool_calls dropped too: tool_choice may go with it
+	r = planApply(t, `{"identity":"a","model":"m","params":{"tool_choice":{"auto":"ignored"},"parallel_tool_calls":"ignored"}}`,
+		EndpointMessages, `{"model":"m","messages":[],`+tools+`,"tool_choice":{"type":"auto","disable_parallel_tool_use":true},"parallel_tool_calls":false}`, PlanOptions{})
+	if strings.Contains(string(r.Body), "tool_choice") || strings.Contains(string(r.Body), "parallel_tool_calls") {
+		t.Errorf("body %s", r.Body)
+	}
+	// on chat, tool_choice holds no other value: it goes
+	r = planApply(t, `{"identity":"a","model":"m","params":{"tool_choice":{"auto":"ignored"}}}`,
+		EndpointChat, `{"model":"m","messages":[],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":"auto"}`, PlanOptions{})
+	if strings.Contains(string(r.Body), "tool_choice") {
+		t.Errorf("chat body %s", r.Body)
+	}
+}
+
+func TestApplyThinkingMode(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive","adaptive":"supported"}}}`
+	// enabled + budget -> adaptive; the budget goes, reported as dropped
+	r := planApply(t, row, EndpointMessages, `{"model":"m","thinking":{"type":"enabled","budget_tokens":2048},"messages":[]}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","thinking":{"type":"adaptive"},"messages":[]}` {
+		t.Errorf("body %s", r.Body)
+	}
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"thinking.type:enabled->adaptive", "thinking.budget_tokens"}) {
+		t.Errorf("changes %v", got)
+	}
+	// other members stay; no budget, nothing more reported
+	r = planApply(t, row, EndpointMessages, `{"model":"m","thinking":{"type":"enabled","display":"summarized"},"messages":[]}`, PlanOptions{})
+	if !reflect.DeepEqual(decode(t, r.Body)["thinking"], map[string]any{"type": "adaptive", "display": "summarized"}) || len(r.Changes) != 1 {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+	// under require_parameters it is an approximation: avoided, not applied
+	body := `{"model":"m","thinking":{"type":"enabled","budget_tokens":2048},"messages":[]}`
+	unchanged(t, body, planApply(t, row, EndpointMessages, body, PlanOptions{RequireParameters: true}))
+
+	// messages only; one way; never from or to off; never another parameter
+	dec := func(param, class, tr string) Decision {
+		return Decision{Value: Value{Param: param, Class: class}, Do: Rewrite, Translation: tr}
+	}
+	for _, c := range []struct {
+		ep Endpoint
+		d  Decision
+	}{
+		{EndpointChat, dec("thinking.type", "enabled", "thinking:adaptive")},
+		{EndpointResponses, dec("thinking.type", "enabled", "thinking:adaptive")},
+		{EndpointMessages, dec("thinking.type", "adaptive", "thinking:enabled")},
+		{EndpointMessages, dec("thinking.type", "disabled", "thinking:adaptive")},
+		{EndpointMessages, dec("thinking.type", "enabled", "thinking:enabled")},
+		{EndpointMessages, dec("reasoning_effort", "enabled", "thinking:adaptive")},
+	} {
+		body := `{"reasoning_effort":"high","thinking":{"type":"` + c.d.Class + `","budget_tokens":2048}}`
+		doc, err := parseDoc([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := doc.translate(c.ep, c.d); ok {
+			t.Errorf("%s %+v applied", c.ep, c.d)
+		}
+		out, _ := doc.marshal()
+		if string(out) != body {
+			t.Errorf("%s %+v: %s", c.ep, c.d, out)
+		}
+	}
+}
+
+// Every translation the catalog lets a rule name, on every endpoint where the
+// value is read, either changes the body and is reported, or leaves it as it
+// came and is reported skipped. Which ones apply is pinned here: levels;
+// thinking off written as another switch; thinking enabled as adaptive on
+// messages. Budget and cap respellings are not carried out yet.
+func TestApplyEveryCatalogTranslation(t *testing.T) {
+	params, _, _ := Catalog()
+	applied, skipped := 0, 0
+	for name, info := range params {
+		for class, trs := range info.Translations {
+			for _, tr := range trs {
+				for _, ep := range []Endpoint{EndpointChat, EndpointMessages, EndpointResponses} {
+					row := `{"identity":"a","model":"m","params":{"` + name + `":{"` + class + `":"translate:` + tr + `"}}}`
+					if class == ClassPresent {
+						row = `{"identity":"a","model":"m","params":{"` + name + `":"translate:` + tr + `"}}`
+					}
+					rs, err := ParseRules(bundle(1, "", row))
+					if err != nil {
+						t.Fatalf("%s: %v", row, err)
+					}
+					body := string(catalogValueBody(t, name, class))
+					p, err := Plan(rs, []byte(body), ep, []RowKey{applyKey}, PlanOptions{})
+					var reject *RejectError
+					if err != nil && !errors.As(err, &reject) {
+						t.Fatalf("Plan %s: %v", body, err)
+					}
+					var d *Decision
+					for i := range p.Rows[0].Decisions {
+						if dd := p.Rows[0].Decisions[i]; dd.Param == name && dd.Class == class && dd.Do == Rewrite {
+							d = &p.Rows[0].Decisions[i]
+						}
+					}
+					if d == nil {
+						continue // the value is not read on this endpoint
+					}
+					r, err := Apply([]byte(body), ep, p.Rows[0])
+					if err != nil {
+						t.Fatalf("Apply %s: %v", body, err)
+					}
+					want := wantApplied(ep, name, class, tr)
+					if tr == TranslationLevelPrefix+class {
+						// a level to itself: nothing changes, nothing is reported
+						if r.Changed() || string(r.Body) != body || len(r.Skipped) != 0 {
+							t.Errorf("%s %s=%s to itself: body %s changes %v skipped %v", ep, name, class, r.Body, changeStrings(r), skippedStrings(r))
+						}
+						continue
+					}
+					switch {
+					case want && (!r.Changed() || string(r.Body) == body):
+						t.Errorf("%s %s=%s translate:%s not applied: %s", ep, name, class, tr, r.Body)
+					case !want && (r.Changed() || string(r.Body) != body || len(r.Skipped) != 1):
+						t.Errorf("%s %s=%s translate:%s: body %s changes %v skipped %v", ep, name, class, tr, r.Body, changeStrings(r), skippedStrings(r))
+					}
+					if want {
+						applied++
+						if _, err := Classify(r.Body, ep); err != nil {
+							t.Errorf("%s %s=%s: rewritten body does not classify: %v", ep, name, class, err)
+						}
+					} else {
+						skipped++
+					}
+				}
+			}
+		}
+	}
+	if applied < 30 || skipped < 10 {
+		t.Errorf("coverage: %d applied, %d skipped", applied, skipped)
+	}
+}
+
+func wantApplied(ep Endpoint, param, class, tr string) bool {
+	switch {
+	case strings.HasPrefix(tr, TranslationLevelPrefix):
+		return true
+	case strings.HasPrefix(tr, TranslationThinkingModePrefix):
+		return ep == EndpointMessages && param == "thinking.type" && class == "enabled" && tr == TranslationThinkingModePrefix+"adaptive"
+	case tr == "thinking" || tr == "enable_thinking" || tr == "reasoning_effort" || tr == "chat_template_kwargs":
+		return offClass(class)
+	}
+	return false
+}
+
+// catalogValueBody is a request carrying only param at class.
+func catalogValueBody(t *testing.T, param, class string) []byte {
+	t.Helper()
+	var v any = class
+	switch class {
+	case "true":
+		v = true
+	case "false":
+		v = false
+	case ClassPresent:
+		v = 1024
+	}
+	m := map[string]any{"model": "m"}
+	if head, member, nested := strings.Cut(param, "."); nested {
+		m[head] = map[string]any{member: v}
+	} else {
+		m[param] = v
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestJSONDocNoDuplicateKeys(t *testing.T) {
+	doc, err := parseDoc([]byte(`{"a":1,"c":{"x":1},"b":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.del("a")
+	doc.set("a", json.RawMessage(`3`))
+	doc.del("c.x") // empties c: c goes
+	doc.set("c.y", json.RawMessage(`4`))
+	doc.set("d", json.RawMessage(`5`))
+	out, _ := doc.marshal()
+	if string(out) != `{"a":3,"c":{"y":4},"b":2,"d":5}` {
+		t.Errorf("each key once, in its first place: %s", out)
+	}
+}
+
+func TestJSONDocIsOffReadsCurrentContainer(t *testing.T) {
+	doc, err := parseDoc([]byte(`{"reasoning_effort":"none","enable_thinking":false,"thinking":{"type":"disabled"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !doc.isOff("reasoning_effort") || !doc.isOff("enable_thinking") || !doc.isOff("thinking") {
+		t.Error("off values not seen")
+	}
+	// a container changed in place is read as it now is
+	doc.set("thinking.type", json.RawMessage(`"enabled"`))
+	if doc.isOff("thinking") {
+		t.Error("stale container read")
+	}
+	doc2, _ := parseDoc([]byte(`{"reasoning_effort":"low","enable_thinking":true,"thinking":{"type":"enabled"}}`))
+	if doc2.isOff("reasoning_effort") || doc2.isOff("enable_thinking") || doc2.isOff("thinking") {
+		t.Error("on values read as off")
+	}
+}
+
+func TestJSONDocOpenedContainerKeepsText(t *testing.T) {
+	doc, err := parseDoc([]byte(`{"chat_template_kwargs":{"enable_thinking":false,"note":"a <b> & c"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.del("chat_template_kwargs.enable_thinking")
+	out, _ := doc.marshal()
+	if string(out) != `{"chat_template_kwargs":{"note":"a <b> & c"}}` {
+		t.Errorf("no \\u003c escaping: %s", out)
+	}
+}
+
+func TestApplyBothEffortSpellingsEitherOrder(t *testing.T) {
+	// Values come sorted (reasoning.effort before reasoning_effort): neither
+	// spelling may be rewritten alone, whichever the rules translate.
+	body := `{"model":"m","reasoning_effort":"medium","reasoning":{"effort":"medium"}}`
+	for _, row := range []string{
+		`{"identity":"a","model":"m","params":{"reasoning_effort":{"medium":"translate:level:high"},"reasoning.effort":{"medium":"translate:level:high"}}}`,
+		`{"identity":"a","model":"m","params":{"reasoning_effort":{"medium":"supported"},"reasoning.effort":{"medium":"translate:level:high"}}}`,
+		`{"identity":"a","model":"m","params":{"reasoning_effort":{"medium":"translate:level:high"},"reasoning.effort":{"medium":"supported"}}}`,
+	} {
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		unchanged(t, body, r)
+		if len(r.Skipped) == 0 {
+			t.Errorf("%s: not reported skipped", row)
+		}
+	}
+}
+
+func TestPlanAdaptiveBudgetSkipOnlyOnMessages(t *testing.T) {
+	// On chat Apply does not write adaptive, so the budget stays and must be
+	// judged against the row's limits as sent.
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive"},
+		"thinking.budget_tokens":{"present":"supported","limits":{"max":4000}},"max_tokens":{"limits":{"max":8000}}}}`
+	rs := mustParse(t, bundle(1, "", row))
+	body := `{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":50000},"max_tokens":60000}`
+	p, _ := Plan(rs, []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{})
+	if p.Rows[0].Servable {
+		t.Errorf("chat: a budget over the row's limit must avoid it: %+v", p.Rows[0])
+	}
+	// on messages the budget goes with adaptive: not judged
+	p, _ = Plan(rs, []byte(body), EndpointMessages, []RowKey{applyKey}, PlanOptions{})
+	if !p.Rows[0].Servable {
+		t.Errorf("messages: the budget goes with adaptive: %+v", p.Rows[0].Decisions)
+	}
+}
+
+func TestApplyBudgetRemovedWithAdaptiveIsNotSkipped(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive"},
+		"thinking.budget_tokens":"translate:output_config.effort"}}`
+	r := planApply(t, row, EndpointMessages, `{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":2048}}`, PlanOptions{})
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"thinking.type:enabled->adaptive", "thinking.budget_tokens"}) {
+		t.Errorf("changes %v", got)
+	}
+	if len(r.Skipped) != 0 {
+		t.Errorf("a removed budget reported as sent: %v", skippedStrings(r))
+	}
+}
+
+func TestApplyTargetPresentNotOffLeftAsSent(t *testing.T) {
+	// thinking is sent without a type (nothing asks for thinking), so it is
+	// not off either: writing over it or removing the source would leave a
+	// typeless thinking object.
+	body := `{"model":"m","enable_thinking":false,"thinking":{"display":"summarized"}}`
+	d := Decision{Value: Value{Param: "enable_thinking", Class: "false"}, Status: Status{Kind: StatusTranslate}, Do: Rewrite, Translation: "thinking"}
+	r, err := Apply([]byte(body), EndpointChat, RowPlan{Decisions: []Decision{d}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged(t, body, r)
+	if len(r.Skipped) != 1 {
+		t.Errorf("skipped %v", skippedStrings(r))
+	}
+}
+
+func TestApplyThinkingTypeOffToThinkingWritesOff(t *testing.T) {
+	// target "thinking" holding the source thinking.type: written off in place
+	doc, err := parseDoc([]byte(`{"thinking":{"type":"disabled","budget_tokens":1024}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Decision{Value: Value{Param: "thinking.type", Class: "disabled"}, Do: Rewrite, Translation: "thinking"}
+	to, ok := doc.translate(EndpointChat, d)
+	out, _ := doc.marshal()
+	if !ok || to != "thinking:off" || string(out) != `{"thinking":{"type":"disabled"}}` {
+		t.Errorf("%v %q %s", ok, to, out)
+	}
+	if !reflect.DeepEqual(doc.alsoDropped, []string{"thinking.budget_tokens"}) {
+		t.Errorf("members taken not reported: %v", doc.alsoDropped)
+	}
+}
+
+func TestApplyUnchangedBodyKeepsItsBytes(t *testing.T) {
+	// a decision that acts but changes nothing (a drop of a field the body
+	// lacks): the input is returned, whitespace included
+	body := "{ \"model\" : \"m\",\n  \"top_k\": 5 }"
+	r, err := Apply([]byte(body), EndpointChat, RowPlan{Decisions: []Decision{{Value: Value{Param: "temperature", Class: ClassPresent}, Status: Status{Kind: StatusIgnored}, Do: Drop}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged(t, body, r)
+}
+
+func TestApplyErrorIsErrNotObject(t *testing.T) {
+	rp := RowPlan{Decisions: []Decision{{Value: Value{Param: "temperature", Class: ClassPresent}, Status: Status{Kind: StatusIgnored}, Do: Drop}}}
+	for _, body := range []string{`[1]`, `{"a":}`, `{"a":1} x`, ``} {
+		_, err := Apply([]byte(body), EndpointChat, rp)
+		if !errors.Is(err, ErrNotObject) {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
+
+func TestPlanAdaptiveBudgetNotJudgedOnMessages(t *testing.T) {
+	// a row that ignores or refuses budgets still serves enabled + budget
+	// when enabled becomes adaptive: the budget goes with it
+	for _, st := range []string{"ignored", "rejected", ""} {
+		row := `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive"},"thinking.budget_tokens":"` + st + `"}}`
+		if st == "" { // no budget rule
+			row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive"}}}`
+		}
+		rs := mustParse(t, bundle(1, "", row))
+		body := `{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":2000}}`
+		p, err := Plan(rs, []byte(body), EndpointMessages, []RowKey{applyKey}, PlanOptions{})
+		if err != nil || !p.Rows[0].Servable {
+			t.Fatalf("%s: %v %+v", st, err, p.Rows[0].Decisions)
+		}
+		for _, d := range p.Rows[0].Decisions {
+			if d.Param == "thinking.budget_tokens" && (d.Do != Forward || d.NoRule) {
+				t.Errorf("%s: budget decision %+v, want forward (removed with the switch)", st, d)
+			}
+		}
+		r, err := Apply([]byte(body), EndpointMessages, p.Rows[0])
+		if err != nil || string(r.Body) != `{"model":"m","messages":[],"thinking":{"type":"adaptive"}}` {
+			t.Errorf("%s: %v %s", st, err, r.Body)
+		}
+	}
+}
+
+func TestPlanThinkingModeAvoidedOffMessages(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive"}}}`
+	rs := mustParse(t, bundle(1, "", row))
+	for _, ep := range []Endpoint{EndpointChat, EndpointResponses} {
+		p, _ := Plan(rs, []byte(`{"model":"m","thinking":{"type":"enabled"}}`), ep, []RowKey{applyKey}, PlanOptions{})
+		found := false
+		for _, d := range p.Rows[0].Decisions {
+			if d.Param == "thinking.type" {
+				found = true
+				if d.Do != Avoid {
+					t.Errorf("%s: %s, want avoid", ep, d.Do)
+				}
+			}
+		}
+		if found && p.Rows[0].Servable {
+			t.Errorf("%s: servable", ep)
+		}
+	}
+}
+
+func TestApplyThinkingOffReportsTheMembersItTakes(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"disabled":"translate:enable_thinking"},
+		"thinking.budget_tokens":"translate:reasoning_effort","thinking.display":{"omitted":"supported"}}}`
+	r := planApply(t, row, EndpointChat, `{"model":"m","thinking":{"type":"disabled","budget_tokens":2000,"display":"omitted"}}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","enable_thinking":false}` {
+		t.Errorf("body %s", r.Body)
+	}
+	want := []string{"thinking.type:disabled->enable_thinking:off", "thinking.budget_tokens", "thinking.display"}
+	if got := changeStrings(r); !reflect.DeepEqual(got, want) {
+		t.Errorf("changes %v", got)
+	}
+	if len(r.Skipped) != 0 {
+		t.Errorf("skipped %v", skippedStrings(r))
+	}
+}
+
+func TestApplyLevelInAnotherSpellingLeftAsSent(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"reasoning_effort":{"medium":"translate:level:high"},"chat_template_kwargs.reasoning_effort":{"medium":"supported"}}}`
+	body := `{"model":"m","reasoning_effort":"medium","chat_template_kwargs":{"reasoning_effort":"medium"}}`
+	r := planApply(t, row, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if len(r.Skipped) != 1 {
+		t.Errorf("skipped %v", skippedStrings(r))
+	}
+}
+
+func TestPlanAdaptiveKeepsAvoidForAnUnknownBudget(t *testing.T) {
+	// a case variant is class ?: refused on every row, adaptive or not
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:thinking:adaptive"},"thinking.budget_tokens":"supported"}}`
+	rs := mustParse(t, bundle(1, "", row))
+	for _, body := range []string{
+		`{"model":"m","messages":[],"thinking":{"type":"enabled","Budget_Tokens":5000}}`,
+		`{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":5000,"BUDGET_TOKENS":9000}}`,
+	} {
+		p, _ := Plan(rs, []byte(body), EndpointMessages, []RowKey{applyKey}, PlanOptions{})
+		if p.Rows[0].Servable {
+			t.Errorf("%s: served: %+v", body, p.Rows[0].Decisions)
+		}
+	}
+}
+
+func TestJSONDocKeysNotHTMLEscaped(t *testing.T) {
+	doc, err := parseDoc([]byte(`{"a<b>&c":1,"temperature":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.del("temperature")
+	out, _ := doc.marshal()
+	if string(out) != `{"a<b>&c":1}` {
+		t.Errorf("%s", out)
+	}
+}
+
+func TestApplyThinkingOffDoesNotReportNullMembers(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"disabled":"translate:enable_thinking"}}}`
+	r := planApply(t, row, EndpointChat, `{"model":"m","thinking":{"type":"disabled","budget_tokens":null}}`, PlanOptions{})
+	if got := changeStrings(r); !reflect.DeepEqual(got, []string{"thinking.type:disabled->enable_thinking:off"}) {
+		t.Errorf("changes %v", got)
+	}
+}
+
+func TestApplyMessagesTopLevelParallelDropReported(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"parallel_tool_calls":"ignored"}}`
+	r := planApply(t, row, EndpointMessages, `{"model":"m","messages":[],"tools":[{"name":"f","input_schema":{}}],"parallel_tool_calls":false}`, PlanOptions{})
+	if strings.Contains(string(r.Body), "parallel_tool_calls") || !reflect.DeepEqual(changeStrings(r), []string{"parallel_tool_calls"}) {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+}
+
+func TestApplyDropSkippedWhenAnotherSpellingIsSent(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"temperature":"ignored"}}`
+	body := `{"model":"m","temperature":1,"Temperature":2}`
+	unchanged(t, body, planApply(t, row, EndpointChat, body, PlanOptions{}))
+}
