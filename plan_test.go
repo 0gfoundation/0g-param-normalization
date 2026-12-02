@@ -1247,6 +1247,29 @@ func TestPlanRoundNineGaps(t *testing.T) {
 	if p, _ := Plan(rs, []byte(`{"max_tokens":20000,"thinking":{"type":"between_tools","budget_tokens":3000}}`), EndpointMessages, one, PlanOptions{}); !p.Rows[0].Servable || p.Rows[0].TruncateTo != 8000 {
 		t.Errorf("between_tools, a budget within limits and room: %+v", p.Rows)
 	}
+	// a rule that translates between_tools: Apply does not carry it out, so
+	// the row is avoided (on every endpoint, under require_parameters too)
+	rs = mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"thinking.type":{"between_tools":"translate:thinking"}}}`))
+	for _, ep := range []Endpoint{EndpointMessages, EndpointChat, EndpointResponses} {
+		for _, rp := range []bool{false, true} {
+			p, _ := Plan(rs, []byte(`{"thinking":{"type":"between_tools"}}`), ep, one, PlanOptions{RequireParameters: rp})
+			if p.Rows[0].Servable {
+				t.Errorf("%s require=%v: a between_tools translation must avoid the row: %+v", ep, rp, p.Rows)
+			}
+		}
+	}
+	var btRe *RejectError
+	if _, err := Plan(rs, []byte(`{"thinking":{"type":"between_tools"}}`), EndpointChat, one, PlanOptions{}); !errors.As(err, &btRe) ||
+		btRe.Param != "thinking.type" || btRe.Class != "between_tools" || btRe.Reason != "the row cannot take it as sent" {
+		t.Errorf("between_tools translation: reject %+v (%v)", btRe, err)
+	}
+	// next to it, a row that takes between_tools as sent stays servable
+	rs = mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"thinking.type":{"between_tools":"translate:thinking"}}},`+
+		`{"identity":"b","model":"m","params":{"thinking.type":{"between_tools":"supported"}}}`))
+	two := []RowKey{{Identity: "a", Model: "m"}, {Identity: "b", Model: "m"}}
+	if p, err := Plan(rs, []byte(`{"thinking":{"type":"between_tools"}}`), EndpointChat, two, PlanOptions{}); err != nil || p.Rows[0].Servable || !p.Rows[1].Servable {
+		t.Errorf("translate row avoided, supported row kept: %+v (%v)", p.Rows, err)
+	}
 	// a member that only Unicode case folding equates (ſ folds to s) is a
 	// variant a Go decoder may read instead
 	if c := values(t, `{"response_format":{"type":"json_schema","json_schema":{"strict":true,"ſtrict":false}}}`, EndpointChat); !has(c, "response_format", ClassUnknown) {

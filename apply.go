@@ -114,9 +114,11 @@ type ApplyResult struct {
 	// a target the request already sends with another value, an off the
 	// request contradicts elsewhere (a level, thinking on), a level sent in
 	// more than one spelling (reasoning_effort, reasoning.effort,
-	// chat_template_kwargs.reasoning_effort, output_config.effort), thinking.type between_tools (not off: thinking
-	// between tool calls stays), or a target container sent as something
-	// other than an object. Callers log them; they are not errors.
+	// chat_template_kwargs.reasoning_effort, output_config.effort), or a
+	// target container sent as something other than an object. Callers log
+	// them; they are not errors. (For a plan from Plan, thinking.type
+	// between_tools is not here: Plan avoids a row that would translate it;
+	// a Rewrite for it built by hand is listed here and sent as it came.)
 	Skipped []Decision
 }
 

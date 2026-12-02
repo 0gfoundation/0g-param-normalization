@@ -249,9 +249,13 @@ D16) change bodies the same way:
   `Plan` avoids a row whose rule asks for it.
 - `Plan` counts a row with a `Rewrite` decision as able to serve the value;
   `Apply` carries out only the translations above. Any other translation a
-  rule names (budget and level respellings, cap respellings,
-  `thinking.type: between_tools` to `thinking`, which rule data uses today)
-  is not done: the value goes as sent and is listed in `Skipped`.
+  rule names (budget and level respellings, cap respellings) is not done:
+  the value goes as sent and is listed in `Skipped`. The exception is
+  `thinking.type: between_tools` to `thinking` (which rule data uses today):
+  `Plan` avoids a row whose rule asks for it, since the value would reach a
+  row that cannot take it; a request sent to such a row anyway (pinned, or
+  a caller that does not route by `Plan`) goes as sent and is not listed in
+  `Skipped`, so it shows only as that `Avoid` decision.
 - A drop is skipped when the request also sends the parameter in a spelling
   of class `?` (a case variant): removing only the exact field would report
   the value gone while it is still sent.

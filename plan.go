@@ -200,6 +200,11 @@ func isOutputCap(param string) bool {
 // other error is ErrNotObject (the body is not one JSON object) or
 // ErrEndpoint (ep is not chat, messages or responses).
 //
+// A Rewrite decision means Apply carries the translation out, with two
+// exceptions Plan turns into Avoid: a thinking-mode translation outside
+// messages, and thinking.type between_tools (Apply writes neither, so the
+// value would reach the row as sent).
+//
 // The output cap follows D10 across the candidates: rows whose cap is below
 // the request are avoided while another servable row fits it; when none fits,
 // every servable row gets TruncateTo (its own cap), so a caller tries the
@@ -298,6 +303,12 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 				// Apply writes a thinking mode on messages only: elsewhere the
 				// value would go as sent, which the row's rules say it cannot take.
 				decs[j].Do, decs[j].Reason = Avoid, "a thinking-mode translation applies on messages only"
+			}
+			if v.Param == "thinking.type" && v.Class == "between_tools" && decs[j].Do == Rewrite {
+				// Apply does not carry out this translation (between_tools is
+				// not off, so it cannot become another off switch): the value
+				// would go as sent, which the row's rules say it cannot take.
+				decs[j].Do, decs[j].Reason = Avoid, "the row cannot take it as sent"
 			}
 			// Only on messages: Apply writes the mode there alone (chat rows that
 			// read thinking.type know enabled / disabled), so elsewhere the

@@ -141,12 +141,26 @@ func TestApplyTranslatesThinkingOff(t *testing.T) {
 		t.Errorf("ctk thinking: %v", m)
 	}
 
-	// thinking.type between_tools is not off: sent as it came, reported skipped
+	// thinking.type between_tools is not off and not translated: Plan avoids
+	// the row; a request sent to it anyway goes as it came, nothing skipped
 	body := `{"model":"m","thinking":{"type":"between_tools"},"messages":[]}`
 	r = planApply(t, applyRow, EndpointChat, body, PlanOptions{})
 	unchanged(t, body, r)
-	if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"thinking.type:between_tools"}) {
+	if got := skippedStrings(r); len(got) != 0 {
 		t.Errorf("skipped %v", got)
+	}
+	// a Rewrite for between_tools built by hand: never written as off (it is
+	// not off), sent as it came and reported skipped
+	bt := Decision{Value: Value{Param: "thinking.type", Class: "between_tools"}, Category: CategoryTranslate, Do: Rewrite, Translation: "thinking", Status: Status{Kind: StatusTranslate, Translation: "thinking"}}
+	for _, ep := range []Endpoint{EndpointMessages, EndpointChat} {
+		hr, err := Apply([]byte(body), ep, RowPlan{Row: applyKey, Servable: true, Decisions: []Decision{bt}})
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		unchanged(t, body, hr)
+		if got := skippedStrings(hr); !reflect.DeepEqual(got, []string{"thinking.type:between_tools"}) {
+			t.Errorf("%s hand-built between_tools: skipped %v", ep, got)
+		}
 	}
 
 	// thinking disabled -> reasoning_effort none: the whole thinking object goes
