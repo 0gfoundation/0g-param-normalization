@@ -82,6 +82,15 @@ The data is JSON (`rules/builtin.json` is compiled in):
   lower layer's answer is inherited and cannot be cleared, so when rows share
   (identity, model), each row's final answer goes on its own `address`
   entries.
+- Parameters are judged by name, whatever the endpoint: only output-cap
+  spellings and tool / tool_choice forms are checked against the request's
+  endpoint (another endpoint's spelling is `?`; provider-run tools are
+  `hosted` by type name on any endpoint). So a status for a parameter
+  that only some endpoints take (`stop` on chat, `stop_sequences` on
+  Messages, `text.format` on Responses) belongs on entries naming those
+  endpoints: written for every endpoint (a family, or a row entry with no
+  `endpoint`), it would also answer a request that sent the parameter on an
+  endpoint whose upstream does not take it.
 - `ForRow(row, endpoint)` merges a row's families once; Plan asks it for every
   parameter of a request. `RowKey.Valid` tells whether a row rule can be
   written for a key at all (an identity rule data accepts, or with none an
@@ -159,6 +168,44 @@ The data is JSON (`rules/builtin.json` is compiled in):
   JSON object (or null, which counts as not sent) is unknown and refused.
 - `rules/builtin.json` is public: only models already listed in the public
   mainnet `/v1/providers` belong in it.
+
+## Plan
+
+`Plan(rules, body, endpoint, rows, PlanOptions{RequireParameters, RefuseUnknownFields})`
+decides, for each candidate row, whether it can serve a request and what is
+translated or dropped there, without changing the body:
+
+- `Classify` lists the values the body carries in the catalog's terms (one
+  per parameter and value class), per endpoint spelling, leaving out values
+  that ask for nothing (null, empty lists for list or presence-judged
+  parameters, `logprobs: false`, `n: 1`, ...; a scalar class-valued
+  parameter, a cap or a budget sent as `[]` is `?`);
+  separately, it lists the fields the catalog does not know.
+- `Decide` applies the status x category table in `rules_catalog.go` to each
+  value on each row: forward, rewrite (a named translation, to be notified),
+  drop (and notify), or avoid the row. Two exceptions sit in `Plan`: the
+  output cap (its limits decide, D10), and on `/v1/messages` a refused
+  `tool_choice` "auto" while `parallel_tool_calls` is forwarded (avoided:
+  the object cannot be removed).
+- The output cap follows D10 across the candidates: rows whose cap is below
+  the request are avoided while another servable row fits; when none fits, each row
+  gets `TruncateTo`, its own cap (refused instead under
+  `require_parameters`). A truncated cap, or the row's cap injected when the
+  request sent none, must leave `AnswerRoom` (1024) tokens above a thinking
+  budget that reaches that row's upstream; a row that cannot is avoided.
+- When no row can serve the request, `Plan` returns `*RejectError`
+  (`unsupported_parameter`, D11) naming the value that blocked. A row whose
+  key cannot name rules (`RowKey.Valid` false: an identity rule data does not
+  accept, or no identity and no address it accepts; an empty model or one
+  with `*`; text outside visible ASCII) is `RowPlan.InvalidKey`
+  and never servable; when every candidate is such a row, `Plan` returns
+  `ErrNoValidRows` instead (nothing was judged: not a 400).
+- A decision names a parameter, not always where the body carries it:
+  `BodyFields(ep, param)` gives the fields to drop or rewrite, and says what
+  to keep where fields overlap (Anthropic `tool_choice` holds
+  `disable_parallel_tool_use`).
+
+A router in dry-run mode records the plan and routes as before.
 
 ## Constraints
 
