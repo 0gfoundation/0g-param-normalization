@@ -200,10 +200,14 @@ func isOutputCap(param string) bool {
 // other error is ErrNotObject (the body is not one JSON object) or
 // ErrEndpoint (ep is not chat, messages or responses).
 //
-// A Rewrite decision means Apply carries the translation out, with two
-// exceptions Plan turns into Avoid: a thinking-mode translation outside
-// messages, and thinking.type between_tools (Apply writes neither, so the
-// value would reach the row as sent).
+// A Rewrite decision is a translation for Apply to carry out. Apply carries
+// out only those whose result is certain and leaves the rest as sent, listed
+// in ApplyResult.Skipped (a translation it does not write, such as thinking
+// on to another switch, a budget to a level, or between max_tokens and
+// max_completion_tokens; an off the request contradicts elsewhere; see
+// Skipped). Two such translations Plan turns into Avoid instead, because the
+// value would reach the row as sent: a thinking-mode translation outside
+// messages, and thinking.type between_tools.
 //
 // The output cap follows D10 across the candidates: rows whose cap is below
 // the request are avoided while another servable row fits it; when none fits,

@@ -249,7 +249,7 @@ func TestApplyTargetContainerNotAnObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := Decision{Value: Value{Param: "reasoning_effort", Class: "none"}, Do: Rewrite, Translation: "chat_template_kwargs"}
-	if _, ok := doc.translate(EndpointChat, d); ok {
+	if _, ok := doc.translate(EndpointChat, d, []Decision{d}); ok {
 		t.Error("written into a non-object container")
 	}
 	out, _ := doc.marshal()
@@ -424,7 +424,7 @@ func TestApplyThinkingMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := doc.translate(c.ep, c.d); ok {
+		if _, ok := doc.translate(c.ep, c.d, []Decision{c.d}); ok {
 			t.Errorf("%s %+v applied", c.ep, c.d)
 		}
 		out, _ := doc.marshal()
@@ -658,7 +658,7 @@ func TestApplyThinkingTypeOffToThinkingWritesOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := Decision{Value: Value{Param: "thinking.type", Class: "disabled"}, Do: Rewrite, Translation: "thinking"}
-	to, ok := doc.translate(EndpointChat, d)
+	to, ok := doc.translate(EndpointChat, d, []Decision{d})
 	out, _ := doc.marshal()
 	if !ok || to != "thinking:off" || string(out) != `{"thinking":{"type":"disabled"}}` {
 		t.Errorf("%v %q %s", ok, to, out)
@@ -808,4 +808,192 @@ func TestApplyDropSkippedWhenAnotherSpellingIsSent(t *testing.T) {
 	const row = `{"identity":"a","model":"m","params":{"temperature":"ignored"}}`
 	body := `{"model":"m","temperature":1,"Temperature":2}`
 	unchanged(t, body, planApply(t, row, EndpointChat, body, PlanOptions{}))
+}
+
+// The off translation of chat_template_kwargs.thinking
+// must see a thinking.type asking for thinking whatever its JSON spelling
+// ("\u0065nabled" is "enabled"), and between_tools asks for thinking too. Plan
+// finds the row servable in every case; Apply keeps the body as sent and
+// reports the translation skipped.
+func TestApplyOffContradictedByThinkingTypeAnySpelling(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{
+		"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"},
+		"thinking.type":{"enabled":"supported","adaptive":"supported","between_tools":"supported"}}}`
+	for _, typ := range []string{
+		`"enabled"`, `"\u0065nabled"`, `"adaptive"`, `"\u0061daptive"`,
+		`"between_tools"`, `"between\u005ftools"`,
+	} {
+		body := `{"model":"m","chat_template_kwargs":{"thinking":false},"thinking":{"type":` + typ + `}}`
+		rs := mustParse(t, bundle(1, "", row))
+		p, err := Plan(rs, []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{})
+		if err != nil || !p.Rows[0].Servable {
+			t.Fatalf("%s: Plan err %v servable %v", typ, err, p.Rows[0].Servable)
+		}
+		r, err := Apply([]byte(body), EndpointChat, p.Rows[0])
+		if err != nil {
+			t.Fatalf("%s: Apply: %v", typ, err)
+		}
+		unchanged(t, body, r)
+		if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"chat_template_kwargs.thinking:false"}) {
+			t.Errorf("%s: skipped %v", typ, got)
+		}
+	}
+}
+
+// A target already off counts whatever its JSON spelling: "\u006eone" is
+// "none", so the source is removed as for "none".
+func TestApplyTargetAlreadyOffAnySpelling(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{
+		"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"},
+		"reasoning_effort":{"none":"supported"}}}`
+	for _, none := range []string{`"none"`, `"\u006eone"`} {
+		body := `{"model":"m","chat_template_kwargs":{"thinking":false},"reasoning_effort":` + none + `}`
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		want := `{"model":"m","reasoning_effort":` + none + `}`
+		if string(r.Body) != want {
+			t.Errorf("%s: body %s, want %s", none, r.Body, want)
+		}
+		if got := changeStrings(r); !reflect.DeepEqual(got, []string{"chat_template_kwargs.thinking:false->reasoning_effort:off"}) {
+			t.Errorf("%s: changes %v", none, got)
+		}
+	}
+}
+
+// Every off source and target: a thinking.type asking for thinking (here
+// between_tools) beside it keeps the body as sent.
+func TestApplyOffSkippedBesideBetweenToolsEverySourceAndTarget(t *testing.T) {
+	sources := map[string]string{
+		"enable_thinking":                      `"enable_thinking":false`,
+		"chat_template_kwargs.enable_thinking": `"chat_template_kwargs":{"enable_thinking":false}`,
+		"chat_template_kwargs.thinking":        `"chat_template_kwargs":{"thinking":false}`,
+		"reasoning_effort":                     `"reasoning_effort":"none"`,
+	}
+	classes := map[string]string{"reasoning_effort": "none"}
+	for src, field := range sources {
+		class := "false"
+		if c, ok := classes[src]; ok {
+			class = c
+		}
+		for _, target := range []string{"reasoning_effort", "enable_thinking", "chat_template_kwargs"} {
+			if target == src || strings.HasPrefix(src, target+".") {
+				continue
+			}
+			row := `{"identity":"a","model":"m","params":{"` + src + `":{"` + class + `":"translate:` + target + `"},"thinking.type":{"between_tools":"supported"}}}`
+			body := `{"model":"m",` + field + `,"thinking":{"type":"between_tools"}}`
+			rs := mustParse(t, bundle(1, "", row))
+			p, err := Plan(rs, []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{})
+			if err != nil || !p.Rows[0].Servable {
+				t.Fatalf("%s -> %s: Plan err %v servable %v", src, target, err, p.Rows[0].Servable)
+			}
+			r, err := Apply([]byte(body), EndpointChat, p.Rows[0])
+			if err != nil {
+				t.Fatalf("%s -> %s: Apply: %v", src, target, err)
+			}
+			unchanged(t, body, r)
+			if got := skippedStrings(r); !reflect.DeepEqual(got, []string{src + ":" + class}) {
+				t.Errorf("%s -> %s: skipped %v", src, target, got)
+			}
+		}
+	}
+}
+
+// A thinking target already off: thinking.type "disabled", in any JSON
+// spelling, takes the source away (isOff decodes the value). A case variant
+// {"TYPE":"disabled"} is not an off an upstream reading exact keys sees:
+// Plan classes it ?, so asksForThinking keeps the off from being written and
+// the source stays.
+func TestApplyThinkingOffTargetReadsExactKey(t *testing.T) {
+	for _, off := range []string{`"disabled"`, `"\u0064isabled"`} {
+		const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:thinking"}}}`
+		body := `{"model":"m","enable_thinking":false,"thinking":{"type":` + off + `}}`
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		if want := `{"model":"m","thinking":{"type":` + off + `}}`; string(r.Body) != want {
+			t.Errorf("%s: body %s, want %s", off, r.Body, want)
+		}
+		if got := changeStrings(r); !reflect.DeepEqual(got, []string{"enable_thinking:false->thinking:off"}) {
+			t.Errorf("%s: changes %v", off, got)
+		}
+	}
+	const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:thinking"}}}`
+	body := `{"model":"m","enable_thinking":false,"thinking":{"TYPE":"disabled"}}`
+	r := planApply(t, row, EndpointChat, body, PlanOptions{})
+	unchanged(t, body, r)
+	if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"enable_thinking:false"}) {
+		t.Errorf("skipped %v", got)
+	}
+}
+
+// A thinking value Plan cannot read (class ?: a case variant of "thinking"
+// or "type", an unknown or non-string type) may read as on upstream (Go
+// structs match keys case-insensitively): an off is not written beside it,
+// even on a row Plan avoids for it (rewrite runs there too). A plainly
+// disabled one is no contradiction, and a budget alone does not ask for
+// thinking.
+func TestApplyOffSkippedBesideUnreadableThinking(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}}}`
+	for _, th := range []string{
+		`"thinking":{"Type":"enabled"}`,
+		`"Thinking":{"type":"enabled"}`,
+		`"thinking":{"type":"enabled "}`,
+		`"thinking":{"type":"disabled","Type":"enabled"}`,
+		`"thinking":{"type":"disabled"},"THINKING":{"type":"enabled"}`,
+		`"thinking":{"type":true}`,
+		`"thinking":true`,
+	} {
+		body := `{"model":"m","chat_template_kwargs":{"thinking":false},` + th + `}`
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		unchanged(t, body, r)
+		if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"chat_template_kwargs.thinking:false"}) {
+			t.Errorf("%s: skipped %v", th, got)
+		}
+	}
+	for _, th := range []string{
+		`"thinking":{"type":"disabled"}`,
+		`"thinking":{"type":"disabled","Type":null}`,
+		`"thinking":{"type":"disabled","budget_tokens":1}`,
+		`"thinking":{"type":"disabled","display":"omitted"}`,
+		`"thinking":{"budget_tokens":1024}`,
+		`"thinking":null`,
+	} {
+		body := `{"model":"m","chat_template_kwargs":{"thinking":false},` + th + `}`
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		if got := changeStrings(r); !reflect.DeepEqual(got, []string{"chat_template_kwargs.thinking:false->reasoning_effort:off"}) {
+			t.Errorf("%s: changes %v (body %s)", th, got, r.Body)
+		}
+	}
+}
+
+// Every spelling Plan cannot read, on any thinking field or its container,
+// and a case variant of the translated field itself, keeps the off from
+// being written: Apply decides from Plan's classes, not by reading the body
+// again. Plan avoids the row for each; rewrite still runs Apply there.
+func TestApplyOffSkippedBesideAnyUnreadableThinkingField(t *testing.T) {
+	cases := []struct{ row, body, skipped string }{
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"Enable_Thinking":true`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false,"Enable_Thinking":true}`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"Reasoning_Effort":"high"`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"reasoning":{"Effort":"high"}`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"Reasoning":{"effort":"high"}`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"Output_Config":{"effort":"high"}`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"Chat_Template_Kwargs":{"enable_thinking":true}`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"enable_thinking":"true"`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false},"enable_thinking":1`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false,"enable_thinking":"yes"}`, "chat_template_kwargs.thinking:false"},
+		{`"chat_template_kwargs.thinking":{"false":"translate:reasoning_effort"}`, `"chat_template_kwargs":{"thinking":false,"Thinking":true}`, "chat_template_kwargs.thinking:false"},
+		{`"enable_thinking":{"false":"translate:reasoning_effort"}`, `"enable_thinking":false,"Enable_Thinking":true`, "enable_thinking:false"},
+		{`"reasoning_effort":{"none":"translate:enable_thinking"}`, `"reasoning_effort":"none","Reasoning_Effort":"high"`, "reasoning_effort:none"},
+		// the translated value is thinking.type itself
+		{`"thinking.type":{"disabled":"translate:reasoning_effort"}`, `"thinking":{"type":"disabled"},"Thinking":{"type":"enabled"}`, "thinking.type:disabled"},
+		{`"thinking.type":{"disabled":"translate:enable_thinking"}`, `"thinking":{"type":"disabled"},"Thinking":{"type":"enabled"}`, "thinking.type:disabled"},
+		{`"thinking.type":{"disabled":"translate:reasoning_effort"}`, `"thinking":{"type":"disabled","TYPE":"enabled"}`, "thinking.type:disabled"},
+	}
+	for _, c := range cases {
+		row := `{"identity":"a","model":"m","params":{` + c.row + `}}`
+		body := `{"model":"m",` + c.body + `}`
+		r := planApply(t, row, EndpointChat, body, PlanOptions{})
+		unchanged(t, body, r)
+		if got := skippedStrings(r); !reflect.DeepEqual(got, []string{c.skipped}) {
+			t.Errorf("%s: skipped %v", c.body, got)
+		}
+	}
 }

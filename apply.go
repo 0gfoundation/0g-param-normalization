@@ -25,7 +25,10 @@ import (
 //     ApplyResult.Skipped).
 //
 // rp must be a plan of this body on ep (Plan's RowPlan for the row the request
-// goes to). When nothing changes, Body is body itself. An error (ErrNotObject)
+// goes to), with all its Decisions, not only the ones to carry out: whether
+// an off may be written is decided from the other values' decisions (see
+// ApplyResult.Skipped), so a plan cut down by hand loses that check. When
+// nothing changes, Body is body itself. An error (ErrNotObject)
 // means the body is not one JSON object; the caller sends it as it came.
 func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	res := ApplyResult{Body: body}
@@ -65,7 +68,7 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 			if d.Translation == TranslationLevelPrefix+d.Class {
 				continue // a level to itself: nothing to change or report
 			}
-			if to, ok := doc.translate(ep, d); ok {
+			if to, ok := doc.translate(ep, d, rp.Decisions); ok {
 				res.Changes = append(res.Changes, Change{Step: StepRules, Param: d.Param, Action: ActionTranslated, From: d.Class, To: to})
 			} else {
 				res.Skipped = append(res.Skipped, d)
@@ -112,13 +115,16 @@ type ApplyResult struct {
 	// came: a translation Apply does not carry out (only levels, a thinking
 	// switch written as another off, and thinking enabled as adaptive are),
 	// a target the request already sends with another value, an off the
-	// request contradicts elsewhere (a level, thinking on), a level sent in
+	// request contradicts elsewhere (as Plan classified the request's other
+	// values: a level or switch that is not off, thinking.type enabled,
+	// adaptive or between_tools, or a value Plan cannot read on a thinking
+	// field or its container; a budget does not count), a level sent in
 	// more than one spelling (reasoning_effort, reasoning.effort,
 	// chat_template_kwargs.reasoning_effort, output_config.effort), or a
 	// target container sent as something other than an object. Callers log
-	// them; they are not errors. (For a plan from Plan, thinking.type
-	// between_tools is not here: Plan avoids a row that would translate it;
-	// a Rewrite for it built by hand is listed here and sent as it came.)
+	// them; they are not errors. (thinking.type between_tools is normally
+	// not here: Plan avoids a row that would translate it. A Rewrite for it
+	// built by hand would be listed here and sent as it came.)
 	Skipped []Decision
 }
 
@@ -174,7 +180,7 @@ func offClass(class string) bool {
 // is not overwritten: if it already says the same, the source is just
 // removed; if it says something else, nothing changes (the caller's
 // conflicting values stay theirs to resolve).
-func (doc *jsonDoc) translate(ep Endpoint, d Decision) (string, bool) {
+func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, bool) {
 	fields := BodyFields(ep, d.Param)
 	if len(fields) != 1 || !doc.has(fields[0]) {
 		return "", false
@@ -195,7 +201,7 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision) (string, bool) {
 	if strings.HasPrefix(t, TranslationThinkingModePrefix) {
 		return doc.translateThinkingMode(ep, d, strings.TrimPrefix(t, TranslationThinkingModePrefix))
 	}
-	if !offClass(d.Class) || doc.asksForThinking(src) {
+	if !offClass(d.Class) || asksForThinking(d, all) {
 		return "", false
 	}
 	var target string
@@ -259,30 +265,55 @@ func (doc *jsonDoc) translateThinkingMode(ep Endpoint, d Decision, mode string) 
 	return "adaptive", true
 }
 
-// asksForThinking reports whether a field other than src asks for thinking
-// (a level, thinking enabled / adaptive, a switch on).
-func (doc *jsonDoc) asksForThinking(src string) bool {
-	for _, f := range []string{"reasoning_effort", "reasoning.effort", "output_config.effort", "chat_template_kwargs.reasoning_effort"} {
-		if f != src && doc.has(f) && !doc.isOff(f) {
-			return true
-		}
-	}
-	for _, f := range []string{"enable_thinking", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.thinking"} {
-		if f == src {
+// thinkingLevels and thinkingSwitches are the params that set thinking
+// (Plan's names); thinkingContainers hold them. A budget is not here: it
+// sizes thinking rather than turning it on (thinking {"type":"disabled",
+// "budget_tokens":...} is off).
+var (
+	thinkingLevels     = map[string]bool{"reasoning_effort": true, "reasoning.effort": true, "output_config.effort": true, "chat_template_kwargs.reasoning_effort": true}
+	thinkingSwitches   = map[string]bool{"enable_thinking": true, "chat_template_kwargs.enable_thinking": true, "chat_template_kwargs.thinking": true, "thinking.type": true}
+	thinkingContainers = map[string]bool{"thinking": true, "reasoning": true, "output_config": true, "chat_template_kwargs": true}
+)
+
+// asksForThinking reports whether the request, as Plan read it, has a value
+// other than d that may ask for thinking: a level or switch that is not off
+// (thinking enabled, adaptive, between_tools, a level, a switch on), or one
+// Plan cannot read (class ?: a case variant of the field or of its
+// container, a string "true", a number, an unknown mode), which an upstream
+// matching keys case-insensitively or reading any non-empty string as true
+// may take as on. Reading Plan's classes rather than the body keeps Apply's
+// view of the request the same as Plan's, whatever the JSON spelling.
+func asksForThinking(d Decision, all []Decision) bool {
+	for _, o := range all {
+		if o.Param == d.Param && o.Class == d.Class {
 			continue
 		}
-		if v, ok := doc.get(f); ok && string(bytes.TrimSpace(v)) == "true" {
-			return true
-		}
-	}
-	if src != "thinking.type" {
-		if v, ok := doc.get("thinking.type"); ok {
-			if t := strings.Trim(string(bytes.TrimSpace(v)), `"`); t == "enabled" || t == "adaptive" {
+		switch {
+		case thinkingLevels[o.Param] || thinkingSwitches[o.Param]:
+			if o.Class == ClassUnknown || !offClass(o.Class) {
+				return true
+			}
+		case thinkingContainers[o.Param]:
+			if o.Class == ClassUnknown {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// str returns the string at path, decoded (so "\u0065nabled" reads as Plan
+// classifies it: "enabled"); false when absent or not a string.
+func (d *jsonDoc) str(path string) (string, bool) {
+	v, ok := d.get(path)
+	if !ok {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return "", false
+	}
+	return s, true
 }
 
 // effortFields are the spellings of a thinking level.
@@ -309,9 +340,10 @@ func (doc *jsonDoc) otherEffortSent(src string) bool {
 }
 
 // removeSource removes a translated value. A thinking.* source takes the
-// whole thinking object: a typeless {"display":...} or {"budget_tokens":...}
-// left behind could read as thinking on, or be refused. The other members it
-// takes are reported dropped.
+// whole thinking object: Apply would otherwise leave a typeless
+// {"display":...} or {"budget_tokens":...} it made itself, which Anthropic
+// refuses (a budget the caller sends without a type is theirs and is left
+// alone). The other members it takes are reported dropped.
 func (doc *jsonDoc) removeSource(src string) {
 	if strings.HasPrefix(src, "thinking.") {
 		doc.reportOtherMembers("thinking", src)
@@ -502,12 +534,13 @@ func (d *jsonDoc) isOff(path string) bool {
 	s := string(bytes.TrimSpace(v))
 	switch path {
 	case "thinking":
-		var t struct {
-			Type string `json:"type"`
-		}
-		return json.Unmarshal(v, &t) == nil && t.Type == "disabled"
+		// exact key, decoded value (a struct decode would also take "TYPE",
+		// which an upstream reading exact keys does not see)
+		t, ok := d.str("thinking.type")
+		return ok && t == "disabled"
 	case "reasoning_effort", "reasoning.effort", "output_config.effort", "chat_template_kwargs.reasoning_effort":
-		return s == `"none"`
+		l, ok := d.str(path)
+		return ok && l == "none"
 	}
 	return s == "false"
 }
