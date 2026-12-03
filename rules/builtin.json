@@ -1,8 +1,303 @@
 {
   "schema": 1,
-  "version": 1,
+  "version": 2,
   "env": "any",
-  "note": "No rules yet: every parameter value is unknown (an enforcing caller forwards a drop-class value or an output cap as sent and treats any other as refused). Real data lands once provider capabilities are collected. Only models already listed in the public mainnet /v1/providers may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules).",
+  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, chat only, from the 2026-12-02 staging probe: a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Until the broker carries out rules (Step 8), a translation it does not perform yet is written as what the row does today (ignored).",
   "families": [],
-  "rows": []
+  "rows": [
+    {
+      "identity": "",
+      "model": "0GM-1.0-35B-A3B",
+      "address": "0xf4fb8d2bd856e672b5f9848b0ed235a20079b250",
+      "endpoint": "chat",
+      "params": {
+        "chat_template_kwargs.enable_thinking": {
+          "false": "supported"
+        },
+        "enable_thinking": {
+          "false": "ignored"
+        },
+        "logprobs": "supported",
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "n": "supported",
+        "parallel_tool_calls": "ignored",
+        "reasoning_effort": {
+          "none": "supported"
+        },
+        "response_format": {
+          "json_schema_strict": "supported"
+        },
+        "seed": "supported",
+        "stop": "supported",
+        "thinking.type": {
+          "disabled": "ignored"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "supported",
+          "none": "supported",
+          "required": "supported"
+        },
+        "tools": {
+          "function": "supported"
+        },
+        "top_k": "supported",
+        "top_logprobs": "supported",
+        "verbosity": "ignored"
+      },
+      "source": {
+        "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "parallel_tool_calls": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "tool_choice": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "top_k": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
+      },
+      "note": "Thinking turns off through reasoning_effort none or chat_template_kwargs; top-level enable_thinking false and thinking disabled are ignored (it thinks anyway) until the broker translates them (Step 8). Levels are not written: short prompts showed no difference between them (an on/off row; design 11-29). minimal is not written (the broker turns it off today). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row."
+    },
+    {
+      "identity": "",
+      "model": "0GM-1.0-35B-A3B-SIA",
+      "address": "0x15add680050ecd0b25eb7d480e7bb1f48594eabe",
+      "endpoint": "chat",
+      "params": {
+        "chat_template_kwargs.enable_thinking": {
+          "false": "supported"
+        },
+        "enable_thinking": {
+          "false": "ignored"
+        },
+        "logprobs": "ignored",
+        "max_tokens": {
+          "limits": {
+            "max": 8192
+          }
+        },
+        "n": "ignored",
+        "reasoning_effort": {
+          "none": "supported"
+        },
+        "response_format": {
+          "json_object": "ignored",
+          "json_schema_strict": "ignored"
+        },
+        "seed": "ignored",
+        "stop": "supported",
+        "thinking.type": {
+          "disabled": "ignored"
+        },
+        "tools": {
+          "function": "rejected"
+        },
+        "top_logprobs": "ignored",
+        "verbosity": "ignored"
+      },
+      "source": {
+        "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "seed": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
+      },
+      "note": "Thinking turns off through reasoning_effort none or chat_template_kwargs; top-level enable_thinking false and thinking disabled are ignored (it thinks anyway) until the broker translates them (Step 8). Levels are not written: short prompts showed no difference between them (an on/off row; design 11-29). minimal is not written (the broker turns it off today). Tool calls are not implemented (400). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. Non-strict json_schema was not probed (the test sent strict) and is not written."
+    },
+    {
+      "identity": "",
+      "model": "Unlimited-OCR",
+      "address": "0x54aca19a4ca09b1f9b5b710531fe5717e1c8bb4a",
+      "endpoint": "chat",
+      "params": {
+        "logprobs": "supported",
+        "max_tokens": {
+          "limits": {
+            "max": 8192
+          }
+        },
+        "n": "supported",
+        "seed": "supported",
+        "stop": "supported",
+        "tools": {
+          "function": "rejected"
+        },
+        "top_k": "supported",
+        "top_logprobs": "supported",
+        "verbosity": "ignored"
+      },
+      "source": {
+        "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "top_k": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
+      },
+      "note": "Does not think (thinking parameters are not written). Tool calls 400 (auto tool choice not enabled). Output cap is the declared 8192 (the engine took up to 32768). thinking.budget_tokens is not written (thinking parameters are left out)."
+    },
+    {
+      "identity": "",
+      "model": "glm-5.3",
+      "address": "0xd179f4526064846de9a9e9d93683af75cb72e503",
+      "endpoint": "chat",
+      "params": {
+        "chat_template_kwargs.enable_thinking": {
+          "false": "ignored"
+        },
+        "enable_thinking": {
+          "false": "ignored"
+        },
+        "logprobs": "supported",
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "n": "supported",
+        "parallel_tool_calls": "ignored",
+        "reasoning_effort": {
+          "high": "supported",
+          "low": "supported",
+          "max": "supported",
+          "medium": "translate:level:low",
+          "minimal": "ignored",
+          "none": "ignored",
+          "xhigh": "translate:level:high"
+        },
+        "response_format": {
+          "json_schema_strict": "supported"
+        },
+        "seed": "supported",
+        "stop": "supported",
+        "thinking.type": {
+          "disabled": "ignored"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "supported",
+          "none": "supported",
+          "required": "supported"
+        },
+        "tools": {
+          "function": "supported"
+        },
+        "top_k": "supported",
+        "top_logprobs": "supported",
+        "verbosity": "ignored"
+      },
+      "source": {
+        "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "parallel_tool_calls": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker resolves medium to low and xhigh to high (the GLM-5.3 template takes low / high / max; 0g-serving-broker reasoning.go)",
+        "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "tool_choice": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "top_k": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
+      },
+      "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal gets the default (deepest) thinking today, so it is ignored until the broker translates it to low (Step 8). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
+    },
+    {
+      "identity": "",
+      "model": "glm-5.3-flash",
+      "address": "0x2161583f7ba3a01c011987e418f8ce957649348c",
+      "endpoint": "chat",
+      "params": {
+        "chat_template_kwargs.enable_thinking": {
+          "false": "ignored"
+        },
+        "enable_thinking": {
+          "false": "ignored"
+        },
+        "logprobs": "supported",
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "n": "supported",
+        "parallel_tool_calls": "supported",
+        "reasoning_effort": {
+          "high": "supported",
+          "low": "supported",
+          "max": "supported",
+          "medium": "translate:level:low",
+          "minimal": "ignored",
+          "none": "ignored",
+          "xhigh": "translate:level:high"
+        },
+        "response_format": {
+          "json_object": "supported",
+          "json_schema_strict": "supported"
+        },
+        "seed": "supported",
+        "stop": "supported",
+        "thinking.type": {
+          "disabled": "ignored"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "ignored",
+          "none": "supported",
+          "required": "ignored"
+        },
+        "tools": {
+          "function": "supported"
+        },
+        "top_k": "supported",
+        "top_logprobs": "supported",
+        "verbosity": "ignored"
+      },
+      "source": {
+        "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "parallel_tool_calls": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker resolves medium to low and xhigh to high (the GLM-5.3 template takes low / high / max; 0g-serving-broker reasoning.go)",
+        "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "tool_choice": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "top_k": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
+        "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
+        "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
+      },
+      "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal gets the default (deepest) thinking today, so it is ignored until the broker translates it to low (Step 8). A required or named tool_choice is answered without a tool call (5 of 5 each, 2026-12-02). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
+    }
+  ]
 }

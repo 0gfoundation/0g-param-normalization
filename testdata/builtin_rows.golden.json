@@ -1,0 +1,181 @@
+{
+  "0GM-1.0-35B-A3B": {
+    "chat_template_kwargs.enable_thinking": {
+      "false": "supported"
+    },
+    "enable_thinking": {
+      "false": "ignored"
+    },
+    "logprobs": "supported",
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "n": "supported",
+    "parallel_tool_calls": "ignored",
+    "reasoning_effort": {
+      "none": "supported"
+    },
+    "response_format": {
+      "json_schema_strict": "supported"
+    },
+    "seed": "supported",
+    "stop": "supported",
+    "thinking.type": {
+      "disabled": "ignored"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "supported",
+      "none": "supported",
+      "required": "supported"
+    },
+    "tools": {
+      "function": "supported"
+    },
+    "top_k": "supported",
+    "top_logprobs": "supported",
+    "verbosity": "ignored"
+  },
+  "0GM-1.0-35B-A3B-SIA": {
+    "chat_template_kwargs.enable_thinking": {
+      "false": "supported"
+    },
+    "enable_thinking": {
+      "false": "ignored"
+    },
+    "logprobs": "ignored",
+    "max_tokens": {
+      "limits": {
+        "max": 8192
+      }
+    },
+    "n": "ignored",
+    "reasoning_effort": {
+      "none": "supported"
+    },
+    "response_format": {
+      "json_object": "ignored",
+      "json_schema_strict": "ignored"
+    },
+    "seed": "ignored",
+    "stop": "supported",
+    "thinking.type": {
+      "disabled": "ignored"
+    },
+    "tools": {
+      "function": "rejected"
+    },
+    "top_logprobs": "ignored",
+    "verbosity": "ignored"
+  },
+  "Unlimited-OCR": {
+    "logprobs": "supported",
+    "max_tokens": {
+      "limits": {
+        "max": 8192
+      }
+    },
+    "n": "supported",
+    "seed": "supported",
+    "stop": "supported",
+    "tools": {
+      "function": "rejected"
+    },
+    "top_k": "supported",
+    "top_logprobs": "supported",
+    "verbosity": "ignored"
+  },
+  "glm-5.3": {
+    "chat_template_kwargs.enable_thinking": {
+      "false": "ignored"
+    },
+    "enable_thinking": {
+      "false": "ignored"
+    },
+    "logprobs": "supported",
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "n": "supported",
+    "parallel_tool_calls": "ignored",
+    "reasoning_effort": {
+      "high": "supported",
+      "low": "supported",
+      "max": "supported",
+      "medium": "translate:level:low",
+      "minimal": "ignored",
+      "none": "ignored",
+      "xhigh": "translate:level:high"
+    },
+    "response_format": {
+      "json_schema_strict": "supported"
+    },
+    "seed": "supported",
+    "stop": "supported",
+    "thinking.type": {
+      "disabled": "ignored"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "supported",
+      "none": "supported",
+      "required": "supported"
+    },
+    "tools": {
+      "function": "supported"
+    },
+    "top_k": "supported",
+    "top_logprobs": "supported",
+    "verbosity": "ignored"
+  },
+  "glm-5.3-flash": {
+    "chat_template_kwargs.enable_thinking": {
+      "false": "ignored"
+    },
+    "enable_thinking": {
+      "false": "ignored"
+    },
+    "logprobs": "supported",
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "n": "supported",
+    "parallel_tool_calls": "supported",
+    "reasoning_effort": {
+      "high": "supported",
+      "low": "supported",
+      "max": "supported",
+      "medium": "translate:level:low",
+      "minimal": "ignored",
+      "none": "ignored",
+      "xhigh": "translate:level:high"
+    },
+    "response_format": {
+      "json_object": "supported",
+      "json_schema_strict": "supported"
+    },
+    "seed": "supported",
+    "stop": "supported",
+    "thinking.type": {
+      "disabled": "ignored"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "ignored",
+      "none": "supported",
+      "required": "ignored"
+    },
+    "tools": {
+      "function": "supported"
+    },
+    "top_k": "supported",
+    "top_logprobs": "supported",
+    "verbosity": "ignored"
+  }
+}

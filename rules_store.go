@@ -20,9 +20,8 @@ var builtinRules []byte
 func BuiltinRules() []byte { return append([]byte(nil), builtinRules...) }
 
 // EmptyRules returns an initial bundle with no rules (env any), for a Store
-// that must not start from the built-in broker rules: the router's own
-// supply-line Store, whose rows would otherwise be served the built-in
-// families until its first load.
+// that must not start from the built-in broker rules (a Store whose first
+// signed load should be the only rules in force).
 func EmptyRules() []byte {
 	return []byte(`{"schema":1,"version":1,"env":"any","families":[],"rows":[]}`)
 }
