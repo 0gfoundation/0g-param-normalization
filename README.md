@@ -191,10 +191,13 @@ translated or dropped there, without changing the body:
   separately, it lists the fields the catalog does not know.
 - `Decide` applies the status x category table in `rules_catalog.go` to each
   value on each row: forward, rewrite (a named translation, to be notified),
-  drop (and notify), or avoid the row. Two exceptions sit in `Plan`: the
-  output cap (its limits decide, D10), and on `/v1/messages` a refused
+  drop (and notify), or avoid the row. Exceptions sit in `Plan`: the
+  output cap (its limits decide, D10); on `/v1/messages` a refused
   `tool_choice` "auto" while `parallel_tool_calls` is forwarded (avoided:
-  the object cannot be removed).
+  the object cannot be removed); a thinking-mode translation
+  (`thinking:adaptive`) avoids the row off `/v1/messages`, and on it the
+  request's `thinking.budget_tokens` is forwarded unjudged (it goes with the
+  switch; a budget of class `?` keeps its avoid).
 - The output cap follows D10 across the candidates: rows whose cap is below
   the request are avoided while another servable row fits; when none fits, each row
   gets `TruncateTo`, its own cap (refused instead under
@@ -214,6 +217,50 @@ translated or dropped there, without changing the body:
   `disable_parallel_tool_use`).
 
 A router in dry-run mode records the plan and routes as before.
+
+## Apply
+
+`Apply(body, endpoint, rowPlan)` carries out one row's plan on the body sent
+to that row, so the router and the broker (which rewrites for its own rows,
+D16) change bodies the same way:
+
+- it removes the values the row's rules drop, from every field
+  `BodyFields` names (on `/v1/messages` a dropped `tool_choice` that still
+  carries a forwarded `disable_parallel_tool_use` stays), and writes the
+  translations whose result is certain: a level to another level, thinking
+  off written as another switch (off only becomes another off), and
+  `thinking.type: enabled` as `adaptive` on `/v1/messages` (its
+  `budget_tokens` goes with it, reported as dropped);
+- it leaves as sent: values no rule covers, avoided values (routing's
+  business), the output cap (`TruncateTo`, D10, not applied yet), and any
+  translation it does not carry out or whose target the request already sends
+  with another value, contradicts elsewhere, or cannot hold
+  (`ApplyResult.Skipped`, for the caller to log);
+- `ApplyResult.Changes` lists each drop and rewrite as a `Change` with
+  `Step: StepRules` (`From` the value's class, `present` for a member a
+  translation removed with it; `To` what a rewrite wrote), for
+  the caller's notice (D15). With no change, `Body` is the input. Otherwise
+  top-level fields keep their order and values' bytes (keys are re-encoded);
+  members of a container Apply changed are re-encoded (sorted, duplicates
+  merged); a container it only read keeps its bytes. Turning thinking off
+  removes the whole `thinking` object, its other members reported dropped.
+  A level sent in more than one spelling is left as sent.
+- `thinking:adaptive` applies on `/v1/messages` only; on other endpoints
+  `Plan` avoids a row whose rule asks for it.
+- `Plan` counts a row with a `Rewrite` decision as able to serve the value;
+  `Apply` carries out only the translations above. Any other translation a
+  rule names (budget and level respellings, cap respellings) is not done:
+  the value goes as sent and is listed in `Skipped`. The exception is
+  `thinking.type: between_tools` to `thinking` (which rule data uses today):
+  `Plan` avoids a row whose rule asks for it, since the value would reach a
+  row that cannot take it; a request sent to such a row anyway (pinned, or
+  a caller that does not route by `Plan`) goes as sent and is not listed in
+  `Skipped`, so it shows only as that `Avoid` decision.
+- A drop is skipped when the request also sends the parameter in a spelling
+  of class `?` (a case variant): removing only the exact field would report
+  the value gone while it is still sent.
+- Duplicate top-level keys are written once, at the first key's place with
+  the last value (as `Classify` reads them).
 
 ## Constraints
 

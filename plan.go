@@ -37,9 +37,9 @@ const (
 type PlanOptions struct {
 	// RequireParameters: the caller asked for strict guarantees
 	// (provider.require_parameters): a drop-class value the row ignores or
-	// refuses, an unknown drop-class value, a level approximation and an
-	// output cap that would need truncating all avoid the row instead (D7, D9,
-	// D10, D15).
+	// refuses, an unknown drop-class value, a level approximation, a
+	// thinking-mode translation (enabled as adaptive) and an output cap that
+	// would need truncating all avoid the row instead (D7, D9, D10, D15).
 	RequireParameters bool
 	// RefuseUnknownFields: a body field the catalog does not know avoids every
 	// row. Off in phase 1, which only records them (design section 3).
@@ -146,8 +146,9 @@ func Decide(rr RowRules, v Value, opts PlanOptions) Decision {
 		d.Do = Forward
 	case StatusTranslate:
 		d.Translation = d.Status.Translation
-		if opts.RequireParameters && strings.HasPrefix(d.Translation, TranslationLevelPrefix) {
-			d.Do, d.Reason = Avoid, "a level approximation under require_parameters"
+		if opts.RequireParameters && (strings.HasPrefix(d.Translation, TranslationLevelPrefix) ||
+			strings.HasPrefix(d.Translation, TranslationThinkingModePrefix)) {
+			d.Do, d.Reason = Avoid, "an approximation (another level or thinking mode) under require_parameters"
 		} else {
 			d.Do = Rewrite
 		}
@@ -198,6 +199,15 @@ func isOutputCap(param string) bool {
 // (RowKey.Valid; such rows are never servable, see RowPlan.InvalidKey). Any
 // other error is ErrNotObject (the body is not one JSON object) or
 // ErrEndpoint (ep is not chat, messages or responses).
+//
+// A Rewrite decision is a translation for Apply to carry out. Apply carries
+// out only those whose result is certain and leaves the rest as sent, listed
+// in ApplyResult.Skipped (a translation it does not write, such as thinking
+// on to another switch, a budget to a level, or between max_tokens and
+// max_completion_tokens; an off the request contradicts elsewhere; see
+// Skipped). Two such translations Plan turns into Avoid instead, because the
+// value would reach the row as sent: a thinking-mode translation outside
+// messages, and thinking.type between_tools.
 //
 // The output cap follows D10 across the candidates: rows whose cap is below
 // the request are avoided while another servable row fits it; when none fits,
@@ -289,8 +299,39 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 		rp := RowPlan{Row: row, Servable: true}
 		var rowBudget *Value
 		asBudget := map[string]bool{} // budget spellings that reach this row's upstream as a budget
+		decs := make([]Decision, len(cls.Values))
+		toAdaptive := false // thinking.type becomes adaptive, which takes no budget: thinking.budget_tokens goes with it
 		for j, v := range cls.Values {
-			d := Decide(rr, v, opts)
+			decs[j] = Decide(rr, v, opts)
+			if ep != EndpointMessages && decs[j].Do == Rewrite && strings.HasPrefix(decs[j].Translation, TranslationThinkingModePrefix) {
+				// Apply writes a thinking mode on messages only: elsewhere the
+				// value would go as sent, which the row's rules say it cannot take.
+				decs[j].Do, decs[j].Reason = Avoid, "a thinking-mode translation applies on messages only"
+			}
+			if v.Param == "thinking.type" && v.Class == "between_tools" && decs[j].Do == Rewrite {
+				// Apply does not carry out this translation (between_tools is
+				// not off, so it cannot become another off switch): the value
+				// would go as sent, which the row's rules say it cannot take.
+				decs[j].Do, decs[j].Reason = Avoid, "the row cannot take it as sent"
+			}
+			// Only on messages: Apply writes the mode there alone (chat rows that
+			// read thinking.type know enabled / disabled), so elsewhere the
+			// budget stays in the body and is judged as sent.
+			if ep == EndpointMessages && v.Param == "thinking.type" && decs[j].Do == Rewrite && decs[j].Translation == TranslationThinkingModePrefix+"adaptive" {
+				toAdaptive = true
+			}
+		}
+		for j, v := range cls.Values {
+			d := decs[j]
+			if toAdaptive && v.Param == "thinking.budget_tokens" && v.Class != ClassUnknown {
+				// Removed with the switch (Apply reports it dropped): whatever
+				// the row's rules say of a budget, none reaches it. A budget of
+				// class ? (a case variant, not a count) keeps its Avoid: Apply
+				// removes only the exact field.
+				d.Do, d.Reason, d.NoRule = Forward, "removed with thinking.type adaptive", false
+				rp.Decisions = append(rp.Decisions, d)
+				continue
+			}
 			rp.Decisions = append(rp.Decisions, d)
 			if d.Do == Avoid {
 				rp.Servable = false

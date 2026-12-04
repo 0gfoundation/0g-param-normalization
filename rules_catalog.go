@@ -34,6 +34,12 @@ const (
 // ReasoningEffortLadder ("level:high").
 const TranslationLevelPrefix = "level:"
 
+// TranslationThinkingModePrefix starts the name of a translation of
+// thinking.type to another thinking-on mode: "thinking:adaptive" for
+// "enabled" (D9: thinking on stays on; messages rows only take it). Like a
+// level, it approximates: the mode decides how much the model thinks.
+const TranslationThinkingModePrefix = "thinking:"
+
 // structural are the request fields that carry the request itself. They are
 // not in the catalog (rules can never name them, D6), but CategoryOf reports
 // them so a caller walking a request body does not treat them as unknown.
@@ -274,8 +280,17 @@ var catalog = map[string]paramSpec{
 		// Each translation writes the target's own spelling of the same state:
 		// "disabled" becomes reasoning_effort none or a native off switch, never
 		// a level that thinks (D9); the code that performs it keeps that.
-		translations:      []string{"reasoning_effort", "enable_thinking", "chat_template_kwargs"},
-		classTranslations: map[string][]string{"between_tools": {"thinking"}},
+		translations: []string{"reasoning_effort", "enable_thinking", "chat_template_kwargs"},
+		classTranslations: map[string][]string{
+			"between_tools": {"thinking"},
+			// thinking on in the adaptive mode: Anthropic models from 4.6 on
+			// refuse "enabled" with a budget and take "adaptive"; the budget
+			// goes with the switch (Plan does not judge it, Apply drops it).
+			// Messages only: elsewhere Plan avoids the row for it. One way
+			// only: an adaptive request carries no budget, which "enabled"
+			// requires.
+			"enabled": {"reasoning_effort", "enable_thinking", "chat_template_kwargs", TranslationThinkingModePrefix + "adaptive"},
+		},
 	},
 	"enable_thinking":                      nativeSwitch([]string{"reasoning_effort", "thinking", "chat_template_kwargs"}),
 	"chat_template_kwargs.enable_thinking": nativeSwitch([]string{"reasoning_effort", "thinking", "enable_thinking"}),
