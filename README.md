@@ -159,8 +159,13 @@ The data is JSON (`rules/builtin.json` is compiled in):
   library upgrade whose built-in rules must not be replaced by older signed
   bundles. `Ruleset.Hash` is the bundle's
   SHA-256, for logs.
-- A second Store (the router's supply-line rules) starts from `EmptyRules()`,
-  not the built-in broker rules. The output cap is one per row: it is
+- The built-in rules (`rules/builtin.json`) are the 0G Foundation broker
+  rows of publicly listed models, keyed by address with no identity (as the
+  router stores broker rows), chat only. A Store that holds other rules
+  starts from `EmptyRules()`, not from them. The router uses no Store: it
+  adds the built-in rows to its supply-line bundle and calls `ParseRules` on
+  the result, so its `Ruleset.Hash` is of that merged bundle, not of either
+  file. The output cap is one per row: it is
   written on `max_tokens` only (even on a row that rejects the `max_tokens`
   spelling; `thinking.budget_tokens` takes its own limits), and `Limits` answers `max_completion_tokens` /
   `max_output_tokens` from it.

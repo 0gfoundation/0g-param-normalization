@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -41,7 +43,135 @@ func TestBuiltinRulesParse(t *testing.T) {
 		t.Fatalf("builtin rules do not load: %v", err)
 	}
 	if got := s.Rules().Lookup(RowKey{Identity: "x", Model: "y"}, EndpointChat, "tool_choice", "auto"); got != unknown {
-		t.Fatalf("empty builtin rules: got %+v, want unknown", got)
+		t.Fatalf("a row the builtin rules do not name: got %+v, want unknown", got)
+	}
+}
+
+// Every cell of the built-in rows is pinned: a change to rules/builtin.json
+// must update testdata/builtin_rows.golden.json too, on purpose.
+func TestBuiltinRowsGolden(t *testing.T) {
+	var f rulesFile
+	if err := json.Unmarshal(BuiltinRules(), &f); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]map[string]any{}
+	for _, r := range f.Rows {
+		params := map[string]any{}
+		for k, v := range r.Params {
+			var x any
+			if err := json.Unmarshal(v, &x); err != nil {
+				t.Fatal(err)
+			}
+			params[k] = x
+		}
+		got[r.Model] = params
+	}
+	raw, err := os.ReadFile("testdata/builtin_rows.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]map[string]any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		g, _ := json.MarshalIndent(got, "", "  ")
+		t.Errorf("built-in rows differ from testdata/builtin_rows.golden.json; got:\n%s", g)
+	}
+}
+
+// The builtin rows are the 0G Foundation broker rows: keyed by address (the
+// router stores no identity for them), chat only.
+func TestBuiltinBrokerRows(t *testing.T) {
+	rs, err := ParseRules(BuiltinRules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f rulesFile
+	if err := json.Unmarshal(BuiltinRules(), &f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Families) != 0 || len(f.Rows) == 0 {
+		t.Fatalf("families %d rows %d", len(f.Families), len(f.Rows))
+	}
+	for _, r := range f.Rows {
+		if r.Identity != "" || !addressValue(r.Address) || r.Endpoint != "chat" {
+			t.Errorf("%s: identity %q address %q endpoint %q", r.Model, r.Identity, r.Address, r.Endpoint)
+		}
+	}
+	glm := RowKey{Model: "glm-5.3", Address: "0xD179F4526064846dE9a9E9D93683AF75CB72E503"}
+	flash := RowKey{Model: "glm-5.3-flash", Address: "0x2161583F7Ba3A01C011987e418f8cE957649348c"}
+	ogm := RowKey{Model: "0GM-1.0-35B-A3B", Address: "0xf4FB8d2bD856e672b5f9848b0eD235A20079B250"}
+	sia := RowKey{Model: "0GM-1.0-35B-A3B-SIA", Address: "0x15aDd680050Ecd0B25eb7d480e7BB1f48594Eabe"}
+	ocr := RowKey{Model: "Unlimited-OCR", Address: "0x54aCA19a4CA09B1F9b5b710531FE5717E1C8bB4a"}
+	// the verdicts that decide routing (2026-12-02 probe, Kai's decisions)
+	for _, c := range []struct {
+		row          RowKey
+		param, class string
+		want         StatusKind
+	}{
+		{glm, "reasoning_effort", "minimal", StatusIgnored}, // deepest thinking today
+		{glm, "reasoning_effort", "none", StatusIgnored},    // cannot turn off
+		{glm, "reasoning_effort", "low", StatusSupported},
+		{glm, "thinking.type", "disabled", StatusIgnored},
+		{glm, "stop", ClassPresent, StatusSupported},
+		{flash, "reasoning_effort", "minimal", StatusIgnored},
+		{flash, "chat_template_kwargs.enable_thinking", "false", StatusIgnored},
+		{flash, "tool_choice", "required", StatusIgnored},
+		{flash, "tool_choice", "function", StatusIgnored},
+		{flash, "tools", "function", StatusSupported},
+		{ogm, "reasoning_effort", "none", StatusSupported},
+		{ogm, "reasoning_effort", "minimal", StatusUnknown}, // Kai 12-02: not written
+		{ogm, "chat_template_kwargs.enable_thinking", "false", StatusSupported},
+		{ogm, "enable_thinking", "false", StatusIgnored}, // until the broker translates it
+		{ogm, "thinking.budget_tokens", ClassPresent, StatusUnknown},
+		{sia, "tools", "function", StatusRejected},
+		{sia, "response_format", "json_object", StatusIgnored},
+		{sia, "seed", ClassPresent, StatusIgnored},
+		{ocr, "tools", "function", StatusRejected},
+		{ocr, "verbosity", ClassPresent, StatusIgnored},
+		{flash, "reasoning_effort", "none", StatusIgnored},
+		{glm, "chat_template_kwargs.enable_thinking", "false", StatusIgnored},
+		{glm, "enable_thinking", "false", StatusIgnored},
+		{glm, "tool_choice", "required", StatusSupported},
+		{glm, "tool_choice", "function", StatusSupported},
+		{ogm, "thinking.type", "disabled", StatusIgnored},
+		{ogm, "reasoning_effort", "low", StatusUnknown}, // levels: no measurable difference
+		{sia, "enable_thinking", "false", StatusIgnored},
+		{sia, "thinking.type", "disabled", StatusIgnored},
+		{sia, "reasoning_effort", "none", StatusSupported},
+		{sia, "n", ClassPresent, StatusIgnored},
+		{sia, "logprobs", ClassPresent, StatusIgnored},
+		{sia, "top_logprobs", ClassPresent, StatusIgnored},
+		{sia, "response_format", "json_schema_strict", StatusIgnored},
+		{sia, "tool_choice", "required", StatusUnknown},   // the probe's 400 came from tools
+		{ogm, "temperature", ClassPresent, StatusUnknown}, // effect not measured
+	} {
+		if got := rs.Lookup(c.row, EndpointChat, c.param, c.class); got.Kind != c.want {
+			t.Errorf("%s %s %s: %+v, want %v", c.row.Model, c.param, c.class, got, c.want)
+		}
+	}
+	if got := rs.Lookup(glm, EndpointMessages, "reasoning_effort", "minimal"); got != unknown {
+		t.Errorf("glm-5.3 on messages: %+v, want unknown (chat only)", got)
+	}
+	if got := rs.Lookup(RowKey{Identity: "baidu", Model: "glm-5.3", Address: glm.Address}, EndpointChat, "reasoning_effort", "minimal"); got != unknown {
+		t.Errorf("a row with an identity is not the broker row: %+v", got)
+	}
+	// Plan: minimal avoids the glm broker row; low does not
+	one := []RowKey{glm}
+	if p, _ := Plan(rs, []byte(`{"reasoning_effort":"minimal"}`), EndpointChat, one, PlanOptions{}); p.Rows[0].Servable {
+		t.Errorf("glm-5.3 minimal should avoid the broker row: %+v", p.Rows)
+	}
+	if p, err := Plan(rs, []byte(`{"reasoning_effort":"low"}`), EndpointChat, one, PlanOptions{}); err != nil || !p.Rows[0].Servable {
+		t.Errorf("glm-5.3 low: %+v %v", p.Rows, err)
+	}
+	for _, c := range []struct {
+		row RowKey
+		cap int64
+	}{{ogm, 32768}, {sia, 8192}, {ocr, 8192}, {glm, 32768}, {flash, 32768}} {
+		if p, _ := Plan(rs, []byte(`{"max_tokens":200000}`), EndpointChat, []RowKey{c.row}, PlanOptions{}); !p.Rows[0].Servable || p.Rows[0].TruncateTo != c.cap {
+			t.Errorf("%s cap %d (declared): %+v", c.row.Model, c.cap, p.Rows)
+		}
 	}
 }
 
@@ -224,9 +354,13 @@ func TestStoreLoad(t *testing.T) {
 		}
 		return s
 	}
+	builtin, err := ParseRules(BuiltinRules())
+	if err != nil {
+		t.Fatal(err)
+	}
 	unchanged := func(s *Store) {
 		t.Helper()
-		if s.Rules().Version() != 1 {
+		if s.Rules().Hash() != builtin.Hash() {
 			t.Fatalf("rules changed after a failed load: version %d", s.Rules().Version())
 		}
 	}
