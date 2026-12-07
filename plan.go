@@ -37,7 +37,8 @@ const (
 type PlanOptions struct {
 	// RequireParameters: the caller asked for strict guarantees
 	// (provider.require_parameters): a drop-class value the row ignores or
-	// refuses, an unknown drop-class value, a level approximation, a
+	// refuses, an unknown drop-class value, a level approximation (another
+	// level, or a level written as a bare on / off switch), a
 	// thinking-mode translation (enabled as adaptive) and an output cap that
 	// would need truncating all avoid the row instead (D7, D9, D10, D15).
 	RequireParameters bool
@@ -149,6 +150,10 @@ func Decide(rr RowRules, v Value, opts PlanOptions) Decision {
 		if opts.RequireParameters && (strings.HasPrefix(d.Translation, TranslationLevelPrefix) ||
 			strings.HasPrefix(d.Translation, TranslationThinkingModePrefix)) {
 			d.Do, d.Reason = Avoid, "an approximation (another level or thinking mode) under require_parameters"
+		} else if opts.RequireParameters && thinkingLevels[v.Param] && v.Class != ClassUnknown && !offClass(v.Class) && onOffSwitches[d.Translation] {
+			// a level written as a bare on switch loses the level: the row
+			// thinks, at a depth the caller did not choose
+			d.Do, d.Reason = Avoid, "an approximation (a level written as an on switch) under require_parameters"
 		} else {
 			d.Do = Rewrite
 		}
@@ -203,7 +208,7 @@ func isOutputCap(param string) bool {
 // A Rewrite decision is a translation for Apply to carry out. Apply carries
 // out only those whose result is certain and leaves the rest as sent, listed
 // in ApplyResult.Skipped (a translation it does not write, such as thinking
-// on to another switch, a budget to a level, or between max_tokens and
+// on to a switch other than enable_thinking, a budget to a level, or between max_tokens and
 // max_completion_tokens; an off the request contradicts elsewhere; see
 // Skipped). Two such translations Plan turns into Avoid instead, because the
 // value would reach the row as sent: a thinking-mode translation outside
@@ -327,7 +332,7 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 				// Removed with the switch (Apply reports it dropped): whatever
 				// the row's rules say of a budget, none reaches it. A budget of
 				// class ? (a case variant, not a count) keeps its Avoid: Apply
-				// removes only the exact field.
+				// then leaves the whole body as it came.
 				d.Do, d.Reason, d.NoRule = Forward, "removed with thinking.type adaptive", false
 				rp.Decisions = append(rp.Decisions, d)
 				continue
@@ -579,3 +584,7 @@ func thinkingOffValue(v Value) bool {
 	}
 	return false
 }
+
+// onOffSwitches are the translation targets that carry only on / off: a
+// level written to one keeps thinking on and loses its depth.
+var onOffSwitches = map[string]bool{"enable_thinking": true, "thinking": true, "chat_template_kwargs": true}

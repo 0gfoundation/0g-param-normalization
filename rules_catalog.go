@@ -233,9 +233,11 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // max_output_tokens) with no status is forwarded, since every row takes one;
 // whether it fits is the row's limits' question (D10). A translation is
 // applied once: its result is not
-// looked up again. Under require_parameters a translation to another level
-// ("level:...", an approximation, D9) avoids the row; a translation that only
-// respells the same value still applies. A field sent as null counts as not
+// looked up again. Under require_parameters an approximation avoids the row
+// (D9): a translation to another level ("level:..."), a level written as a
+// bare on / off switch (enable_thinking, thinking, chat_template_kwargs: the
+// depth is lost), and a thinking-mode translation ("thinking:..."); a
+// translation that only respells the same value still applies. A field sent as null counts as not
 // sent and is removed before dispatch.
 //
 // Families hold for every endpoint and every address; only row and address
