@@ -98,7 +98,7 @@ type Change struct {
 	// To is the new name (ActionTranslated) or value (ActionCapped,
 	// ActionInjected, ActionNotInjected). For a StepRules translation it is
 	// what the value became: a level ("high"), a switch written off
-	// ("enable_thinking:off"), or a thinking mode ("adaptive").
+	// or on ("enable_thinking:off", "enable_thinking:on"), or a thinking mode ("adaptive").
 	To string
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -437,8 +438,9 @@ func TestApplyThinkingMode(t *testing.T) {
 // Every translation the catalog lets a rule name, on every endpoint where the
 // value is read, either changes the body and is reported, or leaves it as it
 // came and is reported skipped. Which ones apply is pinned here: levels;
-// thinking off written as another switch; thinking enabled as adaptive on
-// messages. Budget and cap respellings are not carried out yet.
+// thinking off written as another switch; thinking asked for written as
+// enable_thinking true; thinking enabled as adaptive on messages. Budget and
+// cap respellings are not carried out yet.
 func TestApplyEveryCatalogTranslation(t *testing.T) {
 	params, _, _ := Catalog()
 	applied, skipped := 0, 0
@@ -510,6 +512,16 @@ func wantApplied(ep Endpoint, param, class, tr string) bool {
 		return true
 	case strings.HasPrefix(tr, TranslationThinkingModePrefix):
 		return ep == EndpointMessages && param == "thinking.type" && class == "enabled" && tr == TranslationThinkingModePrefix+"adaptive"
+	case tr == "enable_thinking" && !offClass(class):
+		// thinking asked for, written as the row's on switch: a level, a
+		// switch true, thinking enabled (not adaptive / between_tools)
+		switch param {
+		case "reasoning_effort", "reasoning.effort", "output_config.effort", "chat_template_kwargs.reasoning_effort":
+			return true
+		case "thinking.type":
+			return class == "enabled"
+		}
+		return class == "true"
 	case tr == "thinking" || tr == "enable_thinking" || tr == "reasoning_effort" || tr == "chat_template_kwargs":
 		return offClass(class)
 	}
@@ -1030,5 +1042,114 @@ func TestApplyTouchesNothingBesideAValuePlanCannotRead(t *testing.T) {
 	r := planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"temperature":0.3,"reasoning_effort":"medium"}`, PlanOptions{})
 	if got := changeStrings(r); len(got) != 2 {
 		t.Errorf("control: changes %v", got)
+	}
+}
+
+// A row whose upstream has only an on / off switch: a level, or thinking
+// enabled, is written as enable_thinking true and reported; on only ever
+// becomes on.
+func TestApplyThinkingOnAsEnableThinking(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{` +
+		`"reasoning_effort":{"low":"translate:enable_thinking","high":"translate:enable_thinking","none":"translate:enable_thinking"},` +
+		`"thinking.type":{"enabled":"translate:enable_thinking","adaptive":"translate:enable_thinking","disabled":"translate:enable_thinking"},` +
+		`"enable_thinking":{"false":"supported","true":"supported"}}}`
+	cases := []struct {
+		name, body, want string
+		changes          []string
+		skipped          int
+	}{
+		{"level", `{"model":"m","messages":[],"reasoning_effort":"high"}`,
+			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"reasoning_effort:high->enable_thinking:on"}, 0},
+		{"enabled with a budget: the object goes as it came", `{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			``, nil, 1},
+		{"enabled with display omitted: the object goes as it came", `{"model":"m","messages":[],"thinking":{"type":"enabled","display":"omitted"}}`,
+			``, nil, 1},
+		{"enabled with a null member", `{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":null}}`,
+			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"thinking.type:enabled->enable_thinking:on"}, 0},
+		{"target sent null", `{"model":"m","messages":[],"enable_thinking":null,"reasoning_effort":"high"}`,
+			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"reasoning_effort:high->enable_thinking:on"}, 0},
+		{"target true beside enabled: no typeless object left", `{"model":"m","messages":[],"enable_thinking":true,"thinking":{"type":"enabled"}}`,
+			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"thinking.type:enabled->enable_thinking:on"}, 0},
+		{"target already true: the source is just removed", `{"model":"m","messages":[],"reasoning_effort":"low","enable_thinking":true}`,
+			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"reasoning_effort:low->enable_thinking:on"}, 0},
+		{"target sent false: the caller's conflict stays theirs", `{"model":"m","messages":[],"reasoning_effort":"low","enable_thinking":false}`,
+			``, nil, 1},
+		{"another value turns thinking off", `{"model":"m","messages":[],"reasoning_effort":"high","thinking":{"type":"disabled"}}`,
+			``, nil, 2},
+		{"adaptive is a mode of its own, not a bare on", `{"model":"m","messages":[],"thinking":{"type":"adaptive"}}`,
+			``, nil, 1},
+		{"a level and enabled together: both on, one switch", `{"model":"m","messages":[],"reasoning_effort":"high","thinking":{"type":"enabled"}}`,
+			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"reasoning_effort:high->enable_thinking:on", "thinking.type:enabled->enable_thinking:on"}, 0},
+	}
+	for _, c := range cases {
+		r := planApply(t, row, EndpointChat, c.body, PlanOptions{})
+		want := c.want
+		if want == "" {
+			want = c.body
+		}
+		got := changeStrings(r)
+		sort.Strings(got)
+		wantCh := append([]string(nil), c.changes...)
+		sort.Strings(wantCh)
+		if string(r.Body) != want || !reflect.DeepEqual(got, wantCh) || len(r.Skipped) != c.skipped {
+			t.Errorf("%s: body %s changes %v skipped %v", c.name, r.Body, changeStrings(r), skippedStrings(r))
+		}
+	}
+}
+
+// A budget the row refuses keeps the row avoided when it is sent with
+// thinking enabled: Apply leaves the object as it came, so Plan judges its
+// members as sent. Under require_parameters a level is not written as a bare
+// on; off and enabled keep their meaning.
+func TestPlanThinkingOnAsEnableThinking(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{` +
+		`"reasoning_effort":{"low":"translate:enable_thinking","none":"translate:enable_thinking"},` +
+		`"chat_template_kwargs.reasoning_effort":{"low":"translate:chat_template_kwargs","high":"translate:thinking"},` +
+		`"thinking.type":{"enabled":"translate:enable_thinking"},` +
+		`"thinking.budget_tokens":"rejected",` +
+		`"enable_thinking":{"false":"supported","true":"supported"}}}`
+	rs := mustParse(t, bundle(1, "", row))
+	plan := func(ep Endpoint, body string, opts PlanOptions) RowPlan {
+		p, err := Plan(rs, []byte(body), ep, []RowKey{applyKey}, opts)
+		var reject *RejectError
+		if err != nil && !errors.As(err, &reject) {
+			t.Fatalf("Plan: %v", err)
+		}
+		return p.Rows[0]
+	}
+	for _, ep := range []Endpoint{EndpointChat, EndpointMessages} {
+		body := `{"model":"m","messages":[],"thinking":{"type":"enabled","budget_tokens":2000}}`
+		rp := plan(ep, body, PlanOptions{})
+		if rp.Servable {
+			t.Errorf("%s: a budget the row refuses must avoid it: %+v", ep, rp.Decisions)
+		}
+		if r, _ := Apply([]byte(body), ep, rp); string(r.Body) != body {
+			t.Errorf("%s: body %s", ep, r.Body)
+		}
+		on := `{"model":"m","messages":[],"thinking":{"type":"enabled"}}`
+		rp = plan(ep, on, PlanOptions{})
+		r, _ := Apply([]byte(on), ep, rp)
+		if !rp.Servable || string(r.Body) != `{"model":"m","messages":[],"enable_thinking":true}` {
+			t.Errorf("%s: servable %v body %s", ep, rp.Servable, r.Body)
+		}
+		if again := plan(ep, string(r.Body), PlanOptions{}); !again.Servable {
+			t.Errorf("%s: the rewritten body is not servable", ep)
+		}
+	}
+	for body, servable := range map[string]bool{
+		`{"model":"m","messages":[],"reasoning_effort":"low"}`:                           false,
+		`{"model":"m","messages":[],"chat_template_kwargs":{"reasoning_effort":"low"}}`:  false,
+		`{"model":"m","messages":[],"chat_template_kwargs":{"reasoning_effort":"high"}}`: false,
+		`{"model":"m","messages":[],"reasoning_effort":"none"}`:                          true,
+		`{"model":"m","messages":[],"thinking":{"type":"enabled"}}`:                      true,
+	} {
+		if rp := plan(EndpointChat, body, PlanOptions{RequireParameters: true}); rp.Servable != servable {
+			t.Errorf("require_parameters %s: servable %v", body, rp.Servable)
+		}
+	}
+	// an on source beside a level that is off: neither is written
+	off := `{"model":"m","messages":[],"thinking":{"type":"enabled"},"reasoning_effort":"none"}`
+	if r, _ := Apply([]byte(off), EndpointChat, plan(EndpointChat, off, PlanOptions{})); string(r.Body) != off || len(r.Skipped) != 2 {
+		t.Errorf("on beside an off level: body %s skipped %v", r.Body, skippedStrings(r))
 	}
 }
