@@ -22,7 +22,10 @@ import (
 //     business (a request pinned to the row keeps today's behaviour);
 //   - RowPlan.TruncateTo: the output cap (D10) is not applied here yet;
 //   - a translation whose result is not certain, reported in Skipped (see
-//     ApplyResult.Skipped).
+//     ApplyResult.Skipped);
+//   - the whole body, when the plan holds any value Plan could not read
+//     (class ?): no drop and no rewrite is made (the rewrites are listed in
+//     Skipped).
 //
 // rp must be a plan of this body on ep (Plan's RowPlan for the row the request
 // goes to), with all its Decisions, not only the ones to carry out: whether
@@ -46,6 +49,23 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	}
 	if len(acts) == 0 {
 		return res, nil
+	}
+	// A value Plan could not read (class ?: a case variant such as
+	// Temperature, a value of the wrong JSON type) means the upstream may
+	// read the body differently from Plan: a relay that matches field names
+	// without case can pick the variant over the field a rule names. Any
+	// drop or rewrite would then be reported while the upstream still sees
+	// the value, so the body is left exactly as it came. Plan avoids the row
+	// for such a value; only a request sent to it regardless gets here.
+	for _, d := range rp.Decisions {
+		if d.Class == ClassUnknown {
+			for _, a := range acts {
+				if a.Do == Rewrite {
+					res.Skipped = append(res.Skipped, a)
+				}
+			}
+			return res, nil
+		}
 	}
 	doc, err := parseDoc(body)
 	if err != nil {
@@ -112,7 +132,9 @@ type ApplyResult struct {
 	// client (D15).
 	Changes []Change
 	// Skipped are Rewrite decisions not applied, their values sent as they
-	// came: a translation Apply does not carry out (only levels, a thinking
+	// came: every one when the plan holds a value of class ? (the body is
+	// then not touched at all, drops included); otherwise a translation
+	// Apply does not carry out (only levels, a thinking
 	// switch written as another off, and thinking enabled as adaptive are),
 	// a target the request already sends with another value, an off the
 	// request contradicts elsewhere (as Plan classified the request's other

@@ -997,3 +997,38 @@ func TestApplyOffSkippedBesideAnyUnreadableThinkingField(t *testing.T) {
 		}
 	}
 }
+
+// A value Plan could not read anywhere in the request (a case variant, a value
+// of the wrong JSON type) stops every drop and every rewrite, not only the ones
+// on the same parameter: a relay that matches names without case may read the
+// body differently from Plan, so what Apply reports would not be what the
+// upstream sees. The body keeps its bytes, nothing is reported as changed and
+// the rewrites are listed as skipped.
+func TestApplyTouchesNothingBesideAValuePlanCannotRead(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		skipped    []string
+	}{
+		{"a drop beside a variant of another parameter",
+			`{"model":"m","messages":[],"temperature":0.3,"Top_K":5}`, nil},
+		{"a level rewrite beside a variant of another parameter",
+			`{"model":"m","messages":[],"reasoning_effort":"medium","Temperature":0.3}`, []string{"reasoning_effort:medium"}},
+		{"a drop and a rewrite beside a value of the wrong type",
+			`{"model":"m","messages":[],"temperature":0.3,"reasoning_effort":"medium","enable_thinking":"yes"}`, []string{"reasoning_effort:medium"}},
+		{"a drop beside a variant of the container a rewrite would write",
+			`{"model":"m","messages":[],"temperature":0.3,"Chat_Template_Kwargs":{"thinking":false}}`, nil},
+	} {
+		r := planApply(t, applyRow, EndpointChat, tc.body, PlanOptions{})
+		if string(r.Body) != tc.body || r.Changed() {
+			t.Errorf("%s: body %s, changes %v", tc.name, r.Body, changeStrings(r))
+		}
+		if got := skippedStrings(r); !reflect.DeepEqual(got, tc.skipped) {
+			t.Errorf("%s: skipped %v, want %v", tc.name, got, tc.skipped)
+		}
+	}
+	// without the unreadable value the same requests are changed
+	r := planApply(t, applyRow, EndpointChat, `{"model":"m","messages":[],"temperature":0.3,"reasoning_effort":"medium"}`, PlanOptions{})
+	if got := changeStrings(r); len(got) != 2 {
+		t.Errorf("control: changes %v", got)
+	}
+}
