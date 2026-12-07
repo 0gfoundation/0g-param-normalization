@@ -22,7 +22,10 @@ import (
 //     business (a request pinned to the row keeps today's behaviour);
 //   - RowPlan.TruncateTo: the output cap (D10) is not applied here yet;
 //   - a translation whose result is not certain, reported in Skipped (see
-//     ApplyResult.Skipped).
+//     ApplyResult.Skipped);
+//   - the whole body, when the plan holds any value Plan could not read
+//     (class ?): no drop and no rewrite is made (the rewrites are listed in
+//     Skipped).
 //
 // rp must be a plan of this body on ep (Plan's RowPlan for the row the request
 // goes to), with all its Decisions, not only the ones to carry out: whether
@@ -46,6 +49,23 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	}
 	if len(acts) == 0 {
 		return res, nil
+	}
+	// A value Plan could not read (class ?: a case variant such as
+	// Temperature, a value of the wrong JSON type) means the upstream may
+	// read the body differently from Plan: a relay that matches field names
+	// without case can pick the variant over the field a rule names. Any
+	// drop or rewrite would then be reported while the upstream still sees
+	// the value, so the body is left exactly as it came. Plan avoids the row
+	// for such a value; only a request sent to it regardless gets here.
+	for _, d := range rp.Decisions {
+		if d.Class == ClassUnknown {
+			for _, a := range acts {
+				if a.Do == Rewrite {
+					res.Skipped = append(res.Skipped, a)
+				}
+			}
+			return res, nil
+		}
 	}
 	doc, err := parseDoc(body)
 	if err != nil {
@@ -108,17 +128,24 @@ type ApplyResult struct {
 	// enabled becomes adaptive). From is the value's class ("present" for a
 	// member a translation removed with it); To, for a
 	// rewrite, is what it became: a level ("high"), a switch written off
-	// ("enable_thinking:off"), or a mode ("adaptive"). Report them to the
+	// or on ("enable_thinking:off", "enable_thinking:on"), or a mode ("adaptive"). Report them to the
 	// client (D15).
 	Changes []Change
 	// Skipped are Rewrite decisions not applied, their values sent as they
-	// came: a translation Apply does not carry out (only levels, a thinking
-	// switch written as another off, and thinking enabled as adaptive are),
+	// came: every one when the plan holds a value of class ? (the body is
+	// then not touched at all, drops included); otherwise a translation
+	// Apply does not carry out (only levels, a thinking
+	// switch written as another off, thinking asked for written as
+	// enable_thinking true, and thinking enabled as adaptive are),
 	// a target the request already sends with another value, an off the
 	// request contradicts elsewhere (as Plan classified the request's other
 	// values: a level or switch that is not off, thinking.type enabled,
 	// adaptive or between_tools, or a value Plan cannot read on a thinking
-	// field or its container; a budget does not count), a level sent in
+	// field or its container; a budget does not count), an on the request
+	// contradicts the same way (another value off, or one Plan cannot
+	// read), thinking enabled sent with other members in the thinking
+	// object (a budget, a display mode), a level to be written as another
+	// level sent in
 	// more than one spelling (reasoning_effort, reasoning.effort,
 	// chat_template_kwargs.reasoning_effort, output_config.effort), or a
 	// target container sent as something other than an object. Callers log
@@ -175,7 +202,8 @@ func offClass(class string) bool {
 // translate applies d's translation and returns what the value became. It
 // applies only translations whose result is certain: a level to another
 // level, thinking off written as another switch (D9: off only ever becomes
-// another off), and thinking enabled as adaptive on messages (on stays on).
+// another off), thinking asked for written as enable_thinking true (on only
+// ever becomes another on), and thinking enabled as adaptive on messages.
 // Anything else is left as sent (false). A target the request already sends
 // is not overwritten: if it already says the same, the source is just
 // removed; if it says something else, nothing changes (the caller's
@@ -201,7 +229,10 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, 
 	if strings.HasPrefix(t, TranslationThinkingModePrefix) {
 		return doc.translateThinkingMode(ep, d, strings.TrimPrefix(t, TranslationThinkingModePrefix))
 	}
-	if !offClass(d.Class) || asksForThinking(d, all) {
+	if !offClass(d.Class) {
+		return doc.translateThinkingOn(src, d, all)
+	}
+	if asksForThinking(d, all) {
 		return "", false
 	}
 	var target string
@@ -245,6 +276,81 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, 
 	}
 	doc.removeSource(src)
 	return to, true
+}
+
+// translateThinkingOn writes a value that asks for thinking as the row's own
+// on switch (on stays on, as off stays off): a level on a row whose upstream
+// has only on / off, or thinking enabled on a row that reads enable_thinking.
+// Only enable_thinking is written; an on translated to another switch is left
+// as sent. Also left as sent: a class that is not a plain on (adaptive,
+// between_tools); a request that also turns thinking off or sends a thinking
+// value Plan could not read; enable_thinking sent as anything but true; and a
+// thinking object that carries anything besides its type (a budget, a display
+// mode): removing the object would take those with it, and Plan judged them
+// as sent, so the object goes as it came and the row's rules for its members
+// stand.
+func (doc *jsonDoc) translateThinkingOn(src string, d Decision, all []Decision) (string, bool) {
+	if d.Translation != "enable_thinking" || !onClass(d) || asksForNoThinking(d, all) {
+		return "", false
+	}
+	if strings.HasPrefix(src, "thinking.") && doc.hasOtherMembers("thinking", src) {
+		return "", false
+	}
+	const target = "enable_thinking"
+	if doc.has(target) {
+		v, _ := doc.get(target)
+		if string(bytes.TrimSpace(v)) != "true" {
+			return "", false // conflicting or unreadable: left as sent
+		}
+		doc.removeSource(src)
+		return target + ":on", true
+	}
+	if !doc.set(target, json.RawMessage(`true`)) {
+		return "", false
+	}
+	doc.removeSource(src)
+	return target + ":on", true
+}
+
+// onClass reports whether d asks for thinking with a class whose meaning is
+// plainly on: a level other than none, a switch true, thinking enabled.
+// adaptive and between_tools are modes of their own and are not written as a
+// bare on.
+func onClass(d Decision) bool {
+	if d.Class == ClassUnknown || offClass(d.Class) {
+		return false
+	}
+	switch {
+	case thinkingLevels[d.Param]:
+		return true
+	case d.Param == "thinking.type":
+		return d.Class == "enabled"
+	case thinkingSwitches[d.Param]:
+		return d.Class == "true"
+	}
+	return false
+}
+
+// asksForNoThinking is asksForThinking's mirror: whether the request, as Plan
+// read it, has a value other than d that turns thinking off, or one Plan
+// cannot read.
+func asksForNoThinking(d Decision, all []Decision) bool {
+	for _, o := range all {
+		if o.Param == d.Param && o.Class == d.Class {
+			continue
+		}
+		switch {
+		case thinkingLevels[o.Param] || thinkingSwitches[o.Param]:
+			if o.Class == ClassUnknown || offClass(o.Class) {
+				return true
+			}
+		case thinkingContainers[o.Param]:
+			if o.Class == ClassUnknown {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // translateThinkingMode rewrites thinking.type enabled to adaptive, on
@@ -351,6 +457,17 @@ func (doc *jsonDoc) removeSource(src string) {
 		return
 	}
 	doc.del(src)
+}
+
+// hasOtherMembers reports whether container holds a member other than src
+// that is not null.
+func (doc *jsonDoc) hasOtherMembers(container, src string) bool {
+	for k, v := range doc.open(container, false) {
+		if container+"."+k != src && string(bytes.TrimSpace(v)) != "null" {
+			return true
+		}
+	}
+	return false
 }
 
 // reportOtherMembers records, as dropped with a translation, the members of

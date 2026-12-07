@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "version": 2,
+  "version": 3,
   "env": "any",
-  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, chat only, from the 2026-12-02 staging probe: a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Until the broker carries out rules (Step 8), a translation it does not perform yet is written as what the row does today (ignored).",
+  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from staging probes (chat: 2026-12-02, all five rows; /v1/messages: 2026-12-07, the two rows measured there; glm-5.3's broker could not be reached, and the other two rows do not serve the surface; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Until the broker carries out rules (Step 8), a translation it does not perform yet is written as what the row does today (ignored).",
   "families": [],
   "rows": [
     {
@@ -298,6 +298,77 @@
         "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
       },
       "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal gets the default (deepest) thinking today, so it is ignored until the broker translates it to low (Step 8). A required or named tool_choice is answered without a tool call (5 of 5 each, 2026-12-02). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
+    },
+    {
+      "identity": "",
+      "model": "0GM-1.0-35B-A3B",
+      "address": "0xf4fb8d2bd856e672b5f9848b0ed235a20079b250",
+      "endpoint": "messages",
+      "params": {
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "parallel_tool_calls": "ignored",
+        "stop_sequences": "supported",
+        "thinking.type": {
+          "disabled": "supported"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "supported",
+          "none": "supported",
+          "required": "supported"
+        },
+        "tools": {
+          "function": "supported"
+        }
+      },
+      "source": {
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "parallel_tool_calls": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "stop_sequences": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "thinking.type": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "tool_choice": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "tools": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)"
+      },
+      "note": "On /v1/messages thinking disabled turns thinking off (on chat the same field is ignored). A forced tool call (any, or a named tool) is made (5 of 6 each; the sixth spent its max_tokens thinking). disable_parallel_tool_use is ignored: two calls in one turn with it as without (3 of 3). stop_sequences stops the output, in the thinking too (with thinking on the answer can come back empty), and stop_reason reports end_turn. Not written: output_config.effort levels and thinking.budget_tokens (no measurable difference from sending neither), thinking enabled / adaptive (the row thinks by default), sampling parameters (accepted, effect not measured)."
+    },
+    {
+      "identity": "",
+      "model": "glm-5.3-flash",
+      "address": "0x2161583f7ba3a01c011987e418f8ce957649348c",
+      "endpoint": "messages",
+      "params": {
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "parallel_tool_calls": "supported",
+        "stop_sequences": "supported",
+        "thinking.type": {
+          "disabled": "rejected"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "ignored",
+          "none": "supported"
+        },
+        "tools": {
+          "function": "supported"
+        }
+      },
+      "source": {
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "parallel_tool_calls": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "stop_sequences": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "thinking.type": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "tool_choice": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)",
+        "tools": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)"
+      },
+      "note": "On /v1/messages thinking disabled is refused (400: the glm45 reasoning parser is always on; on chat it is ignored). A named tool is answered without a tool call (0 of 6). tool_choice any is not written: 3 of 6 made the call. disable_parallel_tool_use is honoured (one call where two are made without it, 3 of 3). stop_sequences halts generation (6 of 6), but every stop measured fell in the thinking, which cannot be turned off here, so the answer came back empty; a stop inside the answer itself was not observed on this row. stop_reason reports end_turn. Not written: output_config.effort levels and thinking.budget_tokens (no measurable difference), thinking enabled / adaptive, sampling parameters."
     }
   ]
 }

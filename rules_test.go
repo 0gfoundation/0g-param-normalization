@@ -45,6 +45,11 @@ func TestBuiltinRulesParse(t *testing.T) {
 	if got := s.Rules().Lookup(RowKey{Identity: "x", Model: "y"}, EndpointChat, "tool_choice", "auto"); got != unknown {
 		t.Fatalf("a row the builtin rules do not name: got %+v, want unknown", got)
 	}
+	// Callers log this version beside what the rules decided: a change to the
+	// built-in rows must raise it (and this number).
+	if v := s.Rules().Version(); v != 3 {
+		t.Fatalf("built-in rules version %d, want 3", v)
+	}
 }
 
 // Every cell of the built-in rows is pinned: a change to rules/builtin.json
@@ -64,7 +69,16 @@ func TestBuiltinRowsGolden(t *testing.T) {
 			}
 			params[k] = x
 		}
-		got[r.Model] = params
+		// chat rows are keyed by the model; a row for another endpoint by
+		// "model endpoint"
+		key := r.Model
+		if r.Endpoint != "chat" {
+			key += " " + r.Endpoint
+		}
+		if _, dup := got[key]; dup {
+			t.Fatalf("two built-in rows for %q", key)
+		}
+		got[key] = params
 	}
 	raw, err := os.ReadFile("testdata/builtin_rows.golden.json")
 	if err != nil {
@@ -81,7 +95,8 @@ func TestBuiltinRowsGolden(t *testing.T) {
 }
 
 // The builtin rows are the 0G Foundation broker rows: keyed by address (the
-// router stores no identity for them), chat only.
+// router stores no identity for them), for chat, and for messages on the rows
+// measured there.
 func TestBuiltinBrokerRows(t *testing.T) {
 	rs, err := ParseRules(BuiltinRules())
 	if err != nil {
@@ -95,7 +110,7 @@ func TestBuiltinBrokerRows(t *testing.T) {
 		t.Fatalf("families %d rows %d", len(f.Families), len(f.Rows))
 	}
 	for _, r := range f.Rows {
-		if r.Identity != "" || !addressValue(r.Address) || r.Endpoint != "chat" {
+		if r.Identity != "" || !addressValue(r.Address) || (r.Endpoint != "chat" && r.Endpoint != "messages") {
 			t.Errorf("%s: identity %q address %q endpoint %q", r.Model, r.Identity, r.Address, r.Endpoint)
 		}
 	}
@@ -152,7 +167,71 @@ func TestBuiltinBrokerRows(t *testing.T) {
 		}
 	}
 	if got := rs.Lookup(glm, EndpointMessages, "reasoning_effort", "minimal"); got != unknown {
-		t.Errorf("glm-5.3 on messages: %+v, want unknown (chat only)", got)
+		t.Errorf("glm-5.3 on messages: %+v, want unknown (its messages surface is not measured)", got)
+	}
+	// /v1/messages, the two rows measured there (2026-12-07 probe). A chat
+	// rule does not answer for messages, nor the other way round.
+	for _, c := range []struct {
+		row          RowKey
+		param, class string
+		want         StatusKind
+	}{
+		{ogm, "thinking.type", "disabled", StatusSupported}, // ignored on chat
+		{ogm, "tool_choice", "required", StatusSupported},   // Anthropic's any
+		{ogm, "tool_choice", "function", StatusSupported},   // Anthropic's named tool
+		{ogm, "tool_choice", "none", StatusSupported},
+		{ogm, "tool_choice", "auto", StatusSupported},
+		{ogm, "tools", "function", StatusSupported},
+		{ogm, "parallel_tool_calls", ClassPresent, StatusIgnored},
+		{ogm, "stop_sequences", ClassPresent, StatusSupported},
+		{ogm, "output_config.effort", "low", StatusUnknown},          // no measurable difference
+		{ogm, "thinking.budget_tokens", ClassPresent, StatusUnknown}, // same
+		{ogm, "thinking.type", "enabled", StatusUnknown},             // thinks by default
+		{ogm, "temperature", ClassPresent, StatusUnknown},
+		{ogm, "stop", ClassPresent, StatusUnknown},           // the chat spelling has no messages rule
+		{flash, "thinking.type", "disabled", StatusRejected}, // 400; ignored on chat
+		{flash, "tool_choice", "function", StatusIgnored},
+		{flash, "tool_choice", "required", StatusUnknown}, // 3 of 6: not written
+		{flash, "tool_choice", "auto", StatusSupported},
+		{flash, "tool_choice", "none", StatusSupported},
+		{flash, "tools", "function", StatusSupported},
+		{flash, "parallel_tool_calls", ClassPresent, StatusSupported},
+		{flash, "stop_sequences", ClassPresent, StatusSupported},
+		{flash, "output_config.effort", "high", StatusUnknown},
+		{sia, "tools", "function", StatusUnknown}, // does not serve messages
+		{ocr, "tools", "function", StatusUnknown},
+		{glm, "tools", "function", StatusUnknown}, // not measured
+	} {
+		if got := rs.Lookup(c.row, EndpointMessages, c.param, c.class); got.Kind != c.want {
+			t.Errorf("messages %s %s %s: %+v, want %v", c.row.Model, c.param, c.class, got, c.want)
+		}
+	}
+	if got := rs.Lookup(ogm, EndpointChat, "stop_sequences", ClassPresent); got != unknown {
+		t.Errorf("a messages rule answered on chat: %+v", got)
+	}
+	if got := rs.Lookup(ogm, EndpointChat, "thinking.type", "disabled"); got.Kind != StatusIgnored {
+		t.Errorf("0GM chat thinking disabled: %+v, want ignored (the messages row must not change it)", got)
+	}
+	// Plan on messages, Anthropic spellings: a named tool avoids the flash
+	// row and not the 0GM row; thinking disabled is refused by flash.
+	named := []byte(`{"max_tokens":100,"tools":[{"name":"f","input_schema":{"type":"object"}}],"tool_choice":{"type":"tool","name":"f"}}`)
+	if p, _ := Plan(rs, named, EndpointMessages, []RowKey{flash}, PlanOptions{}); p.Rows[0].Servable {
+		t.Errorf("messages: a named tool should avoid the glm-5.3-flash broker row: %+v", p.Rows)
+	}
+	if p, err := Plan(rs, named, EndpointMessages, []RowKey{ogm}, PlanOptions{}); err != nil || !p.Rows[0].Servable {
+		t.Errorf("messages: a named tool on 0GM: %+v %v", p.Rows, err)
+	}
+	off := []byte(`{"max_tokens":100,"thinking":{"type":"disabled"}}`)
+	if p, _ := Plan(rs, off, EndpointMessages, []RowKey{flash}, PlanOptions{}); p.Rows[0].Servable {
+		t.Errorf("messages: thinking disabled should avoid the glm-5.3-flash broker row: %+v", p.Rows)
+	}
+	if p, err := Plan(rs, off, EndpointMessages, []RowKey{ogm}, PlanOptions{}); err != nil || !p.Rows[0].Servable {
+		t.Errorf("messages: thinking disabled on 0GM: %+v %v", p.Rows, err)
+	}
+	for _, row := range []RowKey{ogm, flash} {
+		if p, _ := Plan(rs, []byte(`{"max_tokens":200000}`), EndpointMessages, []RowKey{row}, PlanOptions{}); !p.Rows[0].Servable || p.Rows[0].TruncateTo != 32768 {
+			t.Errorf("messages %s cap 32768 (declared): %+v", row.Model, p.Rows)
+		}
 	}
 	if got := rs.Lookup(RowKey{Identity: "baidu", Model: "glm-5.3", Address: glm.Address}, EndpointChat, "reasoning_effort", "minimal"); got != unknown {
 		t.Errorf("a row with an identity is not the broker row: %+v", got)

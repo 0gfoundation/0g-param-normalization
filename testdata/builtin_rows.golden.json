@@ -177,5 +177,46 @@
     "top_k": "supported",
     "top_logprobs": "supported",
     "verbosity": "ignored"
+  },
+  "0GM-1.0-35B-A3B messages": {
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "parallel_tool_calls": "ignored",
+    "stop_sequences": "supported",
+    "thinking.type": {
+      "disabled": "supported"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "supported",
+      "none": "supported",
+      "required": "supported"
+    },
+    "tools": {
+      "function": "supported"
+    }
+  },
+  "glm-5.3-flash messages": {
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "parallel_tool_calls": "supported",
+    "stop_sequences": "supported",
+    "thinking.type": {
+      "disabled": "rejected"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "ignored",
+      "none": "supported"
+    },
+    "tools": {
+      "function": "supported"
+    }
   }
 }

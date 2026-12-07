@@ -161,7 +161,8 @@ The data is JSON (`rules/builtin.json` is compiled in):
   SHA-256, for logs.
 - The built-in rules (`rules/builtin.json`) are the 0G Foundation broker
   rows of publicly listed models, keyed by address with no identity (as the
-  router stores broker rows), chat only. A Store that holds other rules
+  router stores broker rows): chat for all five, `/v1/messages` for the two
+  measured there (none serves `/v1/responses`). A Store that holds other rules
   starts from `EmptyRules()`, not from them. The router uses no Store: it
   adds the built-in rows to its supply-line bundle and calls `ParseRules` on
   the result, so its `Ruleset.Hash` is of that merged bundle, not of either
@@ -233,9 +234,15 @@ D16) change bodies the same way:
   `BodyFields` names (on `/v1/messages` a dropped `tool_choice` that still
   carries a forwarded `disable_parallel_tool_use` stays), and writes the
   translations whose result is certain: a level to another level, thinking
-  off written as another switch (off only becomes another off), and
-  `thinking.type: enabled` as `adaptive` on `/v1/messages` (its
-  `budget_tokens` goes with it, reported as dropped);
+  off written as another switch (off only becomes another off), thinking
+  asked for written as `enable_thinking: true` (a level other than `none`, a
+  switch `true`, or `thinking.type: enabled`, on a row whose upstream has
+  only that switch; on only becomes on; a `thinking` object that carries
+  anything besides its `type`, such as `budget_tokens` or `display`, is
+  left as sent, since those would go with it; `adaptive` and
+  `between_tools` are not written this way; under `require_parameters`
+  `Plan` avoids a row that would write a level as a bare on / off switch), and `thinking.type: enabled` as `adaptive` on
+  `/v1/messages` (its `budget_tokens` goes with it, reported as dropped);
 - it leaves as sent: values no rule covers, avoided values (routing's
   business), the output cap (`TruncateTo`, D10, not applied yet), and any
   translation it does not carry out or whose target the request already sends
@@ -249,7 +256,9 @@ D16) change bodies the same way:
   members of a container Apply changed are re-encoded (sorted, duplicates
   merged); a container it only read keeps its bytes. Turning thinking off
   removes the whole `thinking` object, its other members reported dropped.
-  A level sent in more than one spelling is left as sent.
+  A level sent in more than one spelling is not written as another level
+  (the spellings would disagree); written as `enable_thinking: true`, each
+  spelling a rule translates is removed.
 - `thinking:adaptive` applies on `/v1/messages` only; on other endpoints
   `Plan` avoids a row whose rule asks for it.
 - `Plan` counts a row with a `Rewrite` decision as able to serve the value;
@@ -261,9 +270,15 @@ D16) change bodies the same way:
   row that cannot take it; a request sent to such a row anyway (pinned, or
   a caller that does not route by `Plan`) goes as sent and is not listed in
   `Skipped`, so it shows only as that `Avoid` decision.
-- A drop is skipped when the request also sends the parameter in a spelling
-  of class `?` (a case variant): removing only the exact field would report
-  the value gone while it is still sent.
+- When the plan holds any value of class `?` (a case variant of a field or
+  of its container, a value of the wrong type), the body is not touched at
+  all: changing only the exact fields would report a value gone or rewritten
+  while another spelling of it is still sent. Class `?` also covers values
+  that are not spellings (an unknown level such as `"HIGH"`, an unknown tool
+  type or `tool_choice` form, another endpoint's cap field), and an unknown
+  field under `RefuseUnknownFields`: any of them leaves the body as it came,
+  which is what the row gets with no rules. The rewrites not made are listed
+  in `Skipped`; the drops not made are not listed.
 - Duplicate top-level keys are written once, at the first key's place with
   the last value (as `Classify` reads them).
 
