@@ -47,8 +47,8 @@ func TestBuiltinRulesParse(t *testing.T) {
 	}
 	// Callers log this version beside what the rules decided: a change to the
 	// built-in rows must raise it (and this number).
-	if v := s.Rules().Version(); v != 3 {
-		t.Fatalf("built-in rules version %d, want 3", v)
+	if v := s.Rules().Version(); v != 4 {
+		t.Fatalf("built-in rules version %d, want 4", v)
 	}
 }
 
@@ -167,9 +167,10 @@ func TestBuiltinBrokerRows(t *testing.T) {
 		}
 	}
 	if got := rs.Lookup(glm, EndpointMessages, "reasoning_effort", "minimal"); got != unknown {
-		t.Errorf("glm-5.3 on messages: %+v, want unknown (its messages surface is not measured)", got)
+		t.Errorf("glm-5.3 on messages: %+v, want unknown (no messages rule names it)", got)
 	}
-	// /v1/messages, the two rows measured there (2026-12-07 probe). A chat
+	// /v1/messages, the three rows measured there (2026-12-07 staging probe;
+	// glm-5.3 on mainnet, 2026-12-09). A chat
 	// rule does not answer for messages, nor the other way round.
 	for _, c := range []struct {
 		row          RowKey
@@ -200,7 +201,15 @@ func TestBuiltinBrokerRows(t *testing.T) {
 		{flash, "output_config.effort", "high", StatusUnknown},
 		{sia, "tools", "function", StatusUnknown}, // does not serve messages
 		{ocr, "tools", "function", StatusUnknown},
-		{glm, "tools", "function", StatusUnknown}, // not measured
+		{glm, "thinking.type", "disabled", StatusIgnored}, // thinks in the answer text
+		{glm, "tools", "function", StatusSupported},
+		{glm, "tool_choice", "auto", StatusSupported},
+		{glm, "tool_choice", "none", StatusSupported},
+		{glm, "tool_choice", "required", StatusSupported}, // any, on a prompt that does not invite a call
+		{glm, "tool_choice", "function", StatusSupported},
+		{glm, "stop_sequences", ClassPresent, StatusUnknown},
+		{glm, "output_config.effort", "low", StatusUnknown},
+		{glm, "thinking.type", "enabled", StatusUnknown},
 	} {
 		if got := rs.Lookup(c.row, EndpointMessages, c.param, c.class); got.Kind != c.want {
 			t.Errorf("messages %s %s %s: %+v, want %v", c.row.Model, c.param, c.class, got, c.want)
@@ -228,7 +237,17 @@ func TestBuiltinBrokerRows(t *testing.T) {
 	if p, err := Plan(rs, off, EndpointMessages, []RowKey{ogm}, PlanOptions{}); err != nil || !p.Rows[0].Servable {
 		t.Errorf("messages: thinking disabled on 0GM: %+v %v", p.Rows, err)
 	}
-	for _, row := range []RowKey{ogm, flash} {
+	auto := []byte(`{"max_tokens":100,"tools":[{"name":"f","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto"}}`)
+	if p, err := Plan(rs, auto, EndpointMessages, []RowKey{glm}, PlanOptions{}); err != nil || !p.Rows[0].Servable {
+		t.Errorf("messages: tools with tool_choice auto on the glm-5.3 broker row: %+v %v", p.Rows, err)
+	}
+	if p, err := Plan(rs, named, EndpointMessages, []RowKey{glm}, PlanOptions{}); err != nil || !p.Rows[0].Servable {
+		t.Errorf("messages: a named tool on the glm-5.3 broker row: %+v %v", p.Rows, err)
+	}
+	if p, _ := Plan(rs, off, EndpointMessages, []RowKey{glm}, PlanOptions{}); p.Rows[0].Servable {
+		t.Errorf("messages: thinking disabled should avoid the glm-5.3 broker row: %+v", p.Rows)
+	}
+	for _, row := range []RowKey{ogm, flash, glm} {
 		if p, _ := Plan(rs, []byte(`{"max_tokens":200000}`), EndpointMessages, []RowKey{row}, PlanOptions{}); !p.Rows[0].Servable || p.Rows[0].TruncateTo != 32768 {
 			t.Errorf("messages %s cap 32768 (declared): %+v", row.Model, p.Rows)
 		}

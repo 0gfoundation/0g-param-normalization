@@ -199,6 +199,25 @@
       "function": "supported"
     }
   },
+  "glm-5.3 messages": {
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "thinking.type": {
+      "disabled": "ignored"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "supported",
+      "none": "supported",
+      "required": "supported"
+    },
+    "tools": {
+      "function": "supported"
+    }
+  },
   "glm-5.3-flash messages": {
     "max_tokens": {
       "limits": {
