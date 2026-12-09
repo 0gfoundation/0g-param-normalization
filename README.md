@@ -161,7 +161,7 @@ The data is JSON (`rules/builtin.json` is compiled in):
   SHA-256, for logs.
 - The built-in rules (`rules/builtin.json`) are the 0G Foundation broker
   rows of publicly listed models, keyed by address with no identity (as the
-  router stores broker rows): chat for all five, `/v1/messages` for the two
+  router stores broker rows): chat for all five, `/v1/messages` for the three
   measured there (none serves `/v1/responses`). A Store that holds other rules
   starts from `EmptyRules()`, not from them. The router uses no Store: it
   adds the built-in rows to its supply-line bundle and calls `ParseRules` on

@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "version": 3,
+  "version": 4,
   "env": "any",
-  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from staging probes (chat: 2026-12-02, all five rows; /v1/messages: 2026-12-07, the two rows measured there; glm-5.3's broker could not be reached, and the other two rows do not serve the surface; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Until the broker carries out rules (Step 8), a translation it does not perform yet is written as what the row does today (ignored).",
+  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from probes (staging, and mainnet for glm-5.3 on /v1/messages; chat: 2026-12-02, all five rows; /v1/messages: 2026-12-07, two rows, and glm-5.3 on 2026-12-09 on mainnet, its staging broker not being reachable; the other two rows do not serve the surface; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Until the broker carries out rules (Step 8), a translation it does not perform yet is written as what the row does today (ignored).",
   "families": [],
   "rows": [
     {
@@ -334,6 +334,38 @@
         "tools": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)"
       },
       "note": "On /v1/messages thinking disabled turns thinking off (on chat the same field is ignored). A forced tool call (any, or a named tool) is made (5 of 6 each; the sixth spent its max_tokens thinking). disable_parallel_tool_use is ignored: two calls in one turn with it as without (3 of 3). stop_sequences stops the output, in the thinking too (with thinking on the answer can come back empty), and stop_reason reports end_turn. Not written: output_config.effort levels and thinking.budget_tokens (no measurable difference from sending neither), thinking enabled / adaptive (the row thinks by default), sampling parameters (accepted, effect not measured)."
+    },
+    {
+      "identity": "",
+      "model": "glm-5.3",
+      "address": "0xd179f4526064846de9a9e9d93683af75cb72e503",
+      "endpoint": "messages",
+      "params": {
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "thinking.type": {
+          "disabled": "ignored"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "supported",
+          "none": "supported",
+          "required": "supported"
+        },
+        "tools": {
+          "function": "supported"
+        }
+      },
+      "source": {
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "thinking.type": "mainnet probe 2026-12-09 (/v1/messages through the router, pinned to the row; 3 requests per value)",
+        "tool_choice": "mainnet probe 2026-12-09 (/v1/messages through the router, pinned to the row; 3 requests per value)",
+        "tools": "mainnet probe 2026-12-09 (/v1/messages through the router, pinned to the row; 3 requests per value)"
+      },
+      "note": "On /v1/messages thinking disabled is ignored (as on chat): 3 of 3 returned no separate reasoning, but the reasoning came back in the answer text, closed by </think>, at no shorter length. Tools are called; tool_choice auto calls, any and a named tool force the call on a prompt that does not invite one, and none does not call (3 of 3 each; with none the tool definitions appear not to reach the model). Not written: stop_sequences (every answer ended inside the thinking), output_config.effort levels, thinking enabled / adaptive, thinking.budget_tokens, disable_parallel_tool_use (the prompt invited one call) and the sampling parameters (accepted; no effect measured)."
     },
     {
       "identity": "",
