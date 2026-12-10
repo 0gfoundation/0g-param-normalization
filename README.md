@@ -129,8 +129,7 @@ The data is JSON (`rules/builtin.json` is compiled in):
   another off switch, never a level; `thinking.type: between_tools` (thinking
   only between tool calls) is held to the same translation limit but is not
   off, so a thinking budget still counts; `minimal` is the
-  lowest level (for rules; `Normalize`, carried over from the broker, still
-  treats `minimal` as off until its own follow-up change). Anything
+  lowest level (for rules and for `Normalize` alike). Anything
   else fails to load, as do duplicate keys, rows, sites and families, keys
   that are not lower-case and any backslash escape, so rule data can never target `messages`, `model`, media,
   engine controls or any other field, and reads the same to a reviewer as to
@@ -162,7 +161,12 @@ The data is JSON (`rules/builtin.json` is compiled in):
 - The built-in rules (`rules/builtin.json`) are the 0G Foundation broker
   rows of publicly listed models, keyed by address with no identity (as the
   router stores broker rows): chat for all five, `/v1/messages` for the three
-  measured there (none serves `/v1/responses`). A Store that holds other rules
+  measured there (none serves `/v1/responses`). A translation written
+  here is one the broker performs for its own row (D16) from its release that
+  calls `NormalizeWithRules` (v0.4.0 or later); an older broker does not.
+  While the router only plans broker rows (dry run counts) it may take such a
+  version before that broker release; once it avoids broker rows by rule, it
+  takes a version that adds a translation only after that broker release. A Store that holds other rules
   starts from `EmptyRules()`, not from them. The router uses no Store: it
   adds the built-in rows to its supply-line bundle and calls `ParseRules` on
   the result, so its `Ruleset.Hash` is of that merged bundle, not of either
@@ -281,6 +285,41 @@ D16) change bodies the same way:
   in `Skipped`; the drops not made are not listed.
 - Duplicate top-level keys are written once, at the first key's place with
   the last value (as `Classify` reads them).
+
+## NormalizeWithRules
+
+`NormalizeWithRules(req, rules, key, row, opts)` is one row's whole handling,
+for the broker's own row (D16) with the rules as the one copy of what the row
+can do (K26). With `Options.Rules` on, when `rules` hold something for `key` on the
+request's surface (chat for
+`APIFormatOpenAI`, messages for `APIFormatAnthropic`):
+
+1. the body is planned on that row alone and `Apply` makes the row's drops
+   and translations; nothing is refused (a single row's `RejectError` is not
+   an error here: the value goes as sent);
+2. the output cap is the rules' `max_tokens` limit for the row on that
+   surface, clamped and injected as `Normalize` does with the `Row`'s;
+   `Row.MaxCompletionTokens` is used only when the rules give none;
+3. on a `Row` that writes a graded level (`ReasoningEffortLevels`), for a
+   level the rules have a verdict on, the levels are the ones the rules say
+   the row supports, so the rules' level reaches the engine as it is; a
+   level no rule covers is resolved against the `Row`'s, as before;
+4. `Normalize` runs on the result with the `Row` for everything else (the
+   `max_tokens` spelling, how thinking is written for the engine, the request
+   profile).
+
+Otherwise it is `Normalize` from the `Row` alone. A body over `MaxRulesBody`
+(1 MiB) is not planned (`RulesTooLarge`; the rules' cap and levels still hold). An
+error or a panic in the rules part never fails the request: the body goes to
+`Normalize` as it came (`RulesFailed`), with the rules' cap still in force
+(the `Row`'s only if finding the row's rules, or reading their cap, is what
+failed). With
+`Options.Rules` set to `DryRun` the rules part is reported
+(`RulesDryRun`, its `RuleChanges` are what it would have done) and the request
+is handled as with it off; the zero value is off.
+`RulesResult` reports the outcome, the rule changes and whether the cap was
+the rules' (and the levels), for the caller's counters. `BuiltinRuleset()` is the built-in
+rules, parsed once.
 
 ## Constraints
 

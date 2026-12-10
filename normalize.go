@@ -8,7 +8,8 @@ const (
 	// Off skips the category.
 	Off Mode = iota
 	// DryRun computes the category's changes and reports them in
-	// Result.Skipped, but leaves the body as it was.
+	// Result.Skipped (for Options.Rules: in RulesResult.RuleChanges and
+	// RuleSkipped, with RulesDryRun set), but leaves the body as it was.
 	DryRun
 	// On applies the category's changes and reports them in Result.Applied.
 	On
@@ -28,6 +29,13 @@ type Options struct {
 	// injects it when the request has none (the broker's
 	// enforceMaxCompletionTokens).
 	CapOutput Mode
+	// Rules carries out a row's rules (NormalizeWithRules only; Normalize
+	// ignores it): their drops and translations, their output cap in place
+	// of Row.MaxCompletionTokens, and their supported reasoning levels in
+	// place of Row.ReasoningEffortLevels (LevelsFromRules). DryRun plans and reports
+	// (RulesResult.RuleChanges, RuleSkipped) but leaves the body as it came
+	// and the cap the Row's.
+	Rules Mode
 }
 
 // Request is the request to normalize.
@@ -92,8 +100,15 @@ type Change struct {
 	Param  string
 	Action Action
 	// From is the original value, when reported. For ActionNotInjected it is
-	// the estimated prompt size in tokens that left no room for the cap. For
-	// StepRules it is the value's class.
+	// the estimated prompt size in tokens that left no room for the cap; for
+	// the reasoning translation (StepReasoning) it is the reasoning_effort
+	// Normalize was given (canonical spelling for a ladder level or "none",
+	// else sanitized and capped at 64 bytes plus "..." when
+	// off the ladder): under NormalizeWithRules, after any rule rewrote it,
+	// so the client's own level is then the From of the StepRules change
+	// (a level's class is the level itself). For StepRules it is the
+	// value's class. A reasoning From off the ladder is client text, not one
+	// of a fixed set: do not use it as a metric label.
 	From string
 	// To is the new name (ActionTranslated) or value (ActionCapped,
 	// ActionInjected, ActionNotInjected). For a StepRules translation it is
