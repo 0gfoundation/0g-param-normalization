@@ -161,7 +161,7 @@ func TestNormalize_CategoriesAreIndependent(t *testing.T) {
 	if string(res.Body) != `{"chat_template_kwargs":{"enable_thinking":true},"max_tokens":100000}` {
 		t.Errorf("body = %s, want reasoning translated and max_tokens left as sent", res.Body)
 	}
-	want := []Change{{Step: StepReasoning, Param: "reasoning_effort", Action: ActionTranslated, To: "chat_template_kwargs"}}
+	want := []Change{{Step: StepReasoning, Param: "reasoning_effort", Action: ActionTranslated, From: "high", To: "chat_template_kwargs"}}
 	if !reflect.DeepEqual(res.Applied, want) {
 		t.Errorf("Applied = %+v, want %+v", res.Applied, want)
 	}
