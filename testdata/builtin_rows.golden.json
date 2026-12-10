@@ -23,7 +23,7 @@
     "seed": "supported",
     "stop": "supported",
     "thinking.type": {
-      "disabled": "ignored"
+      "disabled": "translate:chat_template_kwargs"
     },
     "tool_choice": {
       "auto": "supported",
@@ -62,7 +62,7 @@
     "seed": "ignored",
     "stop": "supported",
     "thinking.type": {
-      "disabled": "ignored"
+      "disabled": "translate:chat_template_kwargs"
     },
     "tools": {
       "function": "rejected"
@@ -107,7 +107,7 @@
       "low": "supported",
       "max": "supported",
       "medium": "translate:level:low",
-      "minimal": "ignored",
+      "minimal": "translate:level:low",
       "none": "ignored",
       "xhigh": "translate:level:high"
     },
@@ -152,7 +152,7 @@
       "low": "supported",
       "max": "supported",
       "medium": "translate:level:low",
-      "minimal": "ignored",
+      "minimal": "translate:level:low",
       "none": "ignored",
       "xhigh": "translate:level:high"
     },

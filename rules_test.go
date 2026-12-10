@@ -47,8 +47,8 @@ func TestBuiltinRulesParse(t *testing.T) {
 	}
 	// Callers log this version beside what the rules decided: a change to the
 	// built-in rows must raise it (and this number).
-	if v := s.Rules().Version(); v != 4 {
-		t.Fatalf("built-in rules version %d, want 4", v)
+	if v := s.Rules().Version(); v != 5 {
+		t.Fatalf("built-in rules version %d, want 5", v)
 	}
 }
 
@@ -125,20 +125,20 @@ func TestBuiltinBrokerRows(t *testing.T) {
 		param, class string
 		want         StatusKind
 	}{
-		{glm, "reasoning_effort", "minimal", StatusIgnored}, // deepest thinking today
-		{glm, "reasoning_effort", "none", StatusIgnored},    // cannot turn off
+		{glm, "reasoning_effort", "minimal", StatusTranslate}, // lowest level: low (11-25, K26)
+		{glm, "reasoning_effort", "none", StatusIgnored},      // cannot turn off
 		{glm, "reasoning_effort", "low", StatusSupported},
 		{glm, "thinking.type", "disabled", StatusIgnored},
 		{glm, "stop", ClassPresent, StatusSupported},
-		{flash, "reasoning_effort", "minimal", StatusIgnored},
+		{flash, "reasoning_effort", "minimal", StatusTranslate},
 		{flash, "chat_template_kwargs.enable_thinking", "false", StatusIgnored},
 		{flash, "tool_choice", "required", StatusIgnored},
 		{flash, "tool_choice", "function", StatusIgnored},
 		{flash, "tools", "function", StatusSupported},
 		{ogm, "reasoning_effort", "none", StatusSupported},
-		{ogm, "reasoning_effort", "minimal", StatusUnknown}, // Kai 12-02: not written
+		{ogm, "reasoning_effort", "minimal", StatusUnknown}, // on/off row: levels not written
 		{ogm, "chat_template_kwargs.enable_thinking", "false", StatusSupported},
-		{ogm, "enable_thinking", "false", StatusIgnored}, // until the broker translates it
+		{ogm, "enable_thinking", "false", StatusIgnored}, // a self-hosted broker drops the field first
 		{ogm, "thinking.budget_tokens", ClassPresent, StatusUnknown},
 		{sia, "tools", "function", StatusRejected},
 		{sia, "response_format", "json_object", StatusIgnored},
@@ -150,10 +150,10 @@ func TestBuiltinBrokerRows(t *testing.T) {
 		{glm, "enable_thinking", "false", StatusIgnored},
 		{glm, "tool_choice", "required", StatusSupported},
 		{glm, "tool_choice", "function", StatusSupported},
-		{ogm, "thinking.type", "disabled", StatusIgnored},
+		{ogm, "thinking.type", "disabled", StatusTranslate},
 		{ogm, "reasoning_effort", "low", StatusUnknown}, // levels: no measurable difference
 		{sia, "enable_thinking", "false", StatusIgnored},
-		{sia, "thinking.type", "disabled", StatusIgnored},
+		{sia, "thinking.type", "disabled", StatusTranslate},
 		{sia, "reasoning_effort", "none", StatusSupported},
 		{sia, "n", ClassPresent, StatusIgnored},
 		{sia, "logprobs", ClassPresent, StatusIgnored},
@@ -218,8 +218,8 @@ func TestBuiltinBrokerRows(t *testing.T) {
 	if got := rs.Lookup(ogm, EndpointChat, "stop_sequences", ClassPresent); got != unknown {
 		t.Errorf("a messages rule answered on chat: %+v", got)
 	}
-	if got := rs.Lookup(ogm, EndpointChat, "thinking.type", "disabled"); got.Kind != StatusIgnored {
-		t.Errorf("0GM chat thinking disabled: %+v, want ignored (the messages row must not change it)", got)
+	if got := rs.Lookup(ogm, EndpointChat, "thinking.type", "disabled"); got.Kind != StatusTranslate || got.Translation != "chat_template_kwargs" {
+		t.Errorf("0GM chat thinking disabled: %+v, want the chat row's translation (the messages row, which supports it, must not change it)", got)
 	}
 	// Plan on messages, Anthropic spellings: a named tool avoids the flash
 	// row and not the 0GM row; thinking disabled is refused by flash.
@@ -255,10 +255,13 @@ func TestBuiltinBrokerRows(t *testing.T) {
 	if got := rs.Lookup(RowKey{Identity: "baidu", Model: "glm-5.3", Address: glm.Address}, EndpointChat, "reasoning_effort", "minimal"); got != unknown {
 		t.Errorf("a row with an identity is not the broker row: %+v", got)
 	}
-	// Plan: minimal avoids the glm broker row; low does not
+	// Plan: minimal is served on the glm broker rows, rewritten to low
 	one := []RowKey{glm}
-	if p, _ := Plan(rs, []byte(`{"reasoning_effort":"minimal"}`), EndpointChat, one, PlanOptions{}); p.Rows[0].Servable {
-		t.Errorf("glm-5.3 minimal should avoid the broker row: %+v", p.Rows)
+	for _, row := range []RowKey{glm, flash} {
+		p, err := Plan(rs, []byte(`{"reasoning_effort":"minimal"}`), EndpointChat, []RowKey{row}, PlanOptions{})
+		if err != nil || !p.Rows[0].Servable || len(p.Rows[0].Decisions) != 1 || p.Rows[0].Decisions[0].Do != Rewrite || p.Rows[0].Decisions[0].Translation != "level:low" {
+			t.Errorf("%s minimal should be rewritten to low on the broker row: %+v %v", row.Model, p.Rows, err)
+		}
 	}
 	if p, err := Plan(rs, []byte(`{"reasoning_effort":"low"}`), EndpointChat, one, PlanOptions{}); err != nil || !p.Rows[0].Servable {
 		t.Errorf("glm-5.3 low: %+v %v", p.Rows, err)
@@ -916,9 +919,9 @@ func TestInitialBundleNeverBlocksALoad(t *testing.T) {
 }
 
 func TestInitialBundleBelowFloorIsNotServed(t *testing.T) {
-	// Signed v5 retired a rule and the floor was raised to 5; after a restart the
-	// built-in v1 must not come back.
-	s, err := NewStore(BuiltinRules(), StoreOptions{Env: "test", MinVersion: 5})
+	// Signed v100 retired a rule and the floor was raised to 100; after a restart
+	// the built-in bundle (a lower version) must not come back.
+	s, err := NewStore(BuiltinRules(), StoreOptions{Env: "test", MinVersion: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -928,12 +931,12 @@ func TestInitialBundleBelowFloorIsNotServed(t *testing.T) {
 	if got := s.Rules().Lookup(RowKey{Identity: "a", Model: "m"}, EndpointChat, "stop", ClassPresent); got != unknown {
 		t.Fatalf("no rules must answer unknown: %+v", got)
 	}
-	if err := s.Load(bundle(5, "", ""), nil, fakeVerifier{signer: "0x1"}, "0x1"); err != nil || s.Rules().Version() != 5 {
+	if err := s.Load(bundle(100, "", ""), nil, fakeVerifier{signer: "0x1"}, "0x1"); err != nil || s.Rules().Version() != 100 {
 		t.Fatalf("bundle at the floor: %v", err)
 	}
 	// At or above the floor, the initial bundle is served.
-	s2, err := NewStore([]byte(`{"schema":1,"version":5,"env":"any","families":[],"rows":[]}`), StoreOptions{Env: "test", MinVersion: 5})
-	if err != nil || s2.Rules().Version() != 5 {
+	s2, err := NewStore([]byte(`{"schema":1,"version":100,"env":"any","families":[],"rows":[]}`), StoreOptions{Env: "test", MinVersion: 100})
+	if err != nil || s2.Rules().Version() != 100 {
 		t.Fatalf("initial at the floor: %v", err)
 	}
 }
@@ -2203,6 +2206,68 @@ func TestThinkingModeTranslations(t *testing.T) {
 	for _, p := range bad {
 		if _, err := ParseRules(bundle(1, "", `{"identity":"a","model":"m","params":{`+p+`}}`)); err == nil {
 			t.Errorf("%s accepted", p)
+		}
+	}
+}
+
+// The built-in translations the broker carries out for its own rows (K26):
+// Plan on the built-in rules, then Apply, gives the body the engine is sent.
+func TestBuiltinBrokerTranslationsApply(t *testing.T) {
+	rs, err := ParseRules(BuiltinRules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	glm := RowKey{Model: "glm-5.3", Address: "0xD179F4526064846dE9a9E9D93683AF75CB72E503"}
+	flash := RowKey{Model: "glm-5.3-flash", Address: "0x2161583F7Ba3A01C011987e418f8cE957649348c"}
+	ogm := RowKey{Model: "0GM-1.0-35B-A3B", Address: "0xf4FB8d2bD856e672b5f9848b0eD235A20079B250"}
+	sia := RowKey{Model: "0GM-1.0-35B-A3B-SIA", Address: "0x15aDd680050Ecd0B25eb7d480e7BB1f48594Eabe"}
+	for _, c := range []struct {
+		name string
+		row  RowKey
+		in   string
+		want string // the body after Apply; "" = unchanged
+	}{
+		{"glm minimal", glm, `{"reasoning_effort":"minimal"}`, `{"reasoning_effort":"low"}`},
+		{"flash minimal", flash, `{"reasoning_effort":"minimal"}`, `{"reasoning_effort":"low"}`},
+		{"glm low unchanged", glm, `{"reasoning_effort":"low"}`, ""},
+		{"glm none stays (cannot turn off)", glm, `{"reasoning_effort":"none"}`, ""},
+		{"glm minimal with a native level sent", glm, `{"reasoning_effort":"minimal","chat_template_kwargs":{"reasoning_effort":"high"}}`, ""},
+		{"0GM enable_thinking false stays (ignored)", ogm, `{"enable_thinking":false}`, ""},
+		{"0GM thinking disabled", ogm, `{"thinking":{"type":"disabled"}}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
+		{"SIA enable_thinking false stays (ignored)", sia, `{"enable_thinking":false}`, ""},
+		{"SIA thinking disabled", sia, `{"thinking":{"type":"disabled"}}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
+		{"0GM off with thinking asked for", ogm, `{"thinking":{"type":"disabled"},"reasoning_effort":"high"}`, ""},
+		{"0GM off already written natively", ogm, `{"thinking":{"type":"disabled"},"chat_template_kwargs":{"enable_thinking":false}}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
+		{"0GM off against a native on", ogm, `{"thinking":{"type":"disabled"},"chat_template_kwargs":{"enable_thinking":true}}`, ""},
+	} {
+		// The broker plans its own row alone: a value the row cannot serve
+		// comes back as a RejectError beside the plan, and the request is
+		// still sent (the row is not refused, K24).
+		p, err := Plan(rs, []byte(c.in), EndpointChat, []RowKey{c.row}, PlanOptions{})
+		var reject *RejectError
+		if err != nil && !errors.As(err, &reject) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		res, err := Apply([]byte(c.in), EndpointChat, p.Rows[0])
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		want := c.want
+		if want == "" {
+			want = c.in
+		}
+		var got, exp any
+		if err := json.Unmarshal(res.Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(want), &exp); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, exp) {
+			t.Errorf("%s: %s, want %s", c.name, res.Body, want)
+		}
+		if (c.want == "") != (len(res.Changes) == 0) {
+			t.Errorf("%s: changes %+v", c.name, res.Changes)
 		}
 	}
 }
