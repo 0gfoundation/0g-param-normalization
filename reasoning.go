@@ -75,8 +75,9 @@ const (
 	// with a top-level field — the portable reasoningEffortKey — while playing a
 	// different role: this is a chat-template variable the upstream reads, that is
 	// the OpenAI field the broker translates FROM. Kept separate for the same
-	// reason. The broker never writes this key (its intent is binary, see
-	// reasoningIntent); it only recognizes a client's own use of it.
+	// reason. The broker writes this key only for a Row that declares its levels
+	// (the depth resolveChatTemplateEffort picks, next to enable_thinking); it
+	// also recognizes a client's own use of it.
 	chatTemplateEffortKey = "reasoning_effort"
 )
 
@@ -119,17 +120,54 @@ const (
 )
 
 // normalizeReasoningEffort maps an OpenAI reasoning_effort value to a binary
-// intent. Any non-empty effort other than "none"/"minimal" turns thinking on;
-// "none"/"minimal" turn it off; absent leaves it unset.
+// intent. Only "none" turns thinking off; any other non-empty effort, "minimal"
+// included, turns it on; absent leaves it unset.
+//
+// "minimal" is the lowest level of thinking, not thinking off, as OpenAI and
+// OpenRouter define it. Where the row declares levels
+// (Row.ReasoningEffortLevels) it resolves to the shallowest one; on a row with
+// only an on/off switch it turns thinking on at the upstream's default depth;
+// on a thinking-native row that cannot write thinking on (declared
+// ThinkingTypes without enabled or adaptive; an empty list writes enabled) it
+// is forwarded as sent.
+// That costs more than the "off" the broker wrote before (broker #557
+// approximated it as off when only on/off could be written; #712 kept that to
+// stay consistent across providers). The translation Change carries the
+// value it was given (From); see Change.From.
 func normalizeReasoningEffort(effort string) reasoningIntent {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "":
 		return reasoningUnset
-	case "none", "minimal":
+	case "none":
 		return reasoningOff
 	default:
 		return reasoningOn
 	}
+}
+
+// reportedEffort is a client's reasoning_effort as a Change reports it: the
+// canonical spelling for a value on the ladder (or "none"), so "  Minimal "
+// reads "minimal"; anything else with every byte outside printable ASCII
+// replaced by '?' and capped at maxLoggedValueLen, so that it carries no
+// control bytes and no unbounded text wherever a caller puts it.
+func reportedEffort(effort string) string {
+	v := strings.ToLower(strings.TrimSpace(effort))
+	if v == "none" {
+		return v
+	}
+	if rank, ok := ReasoningEffortRank(v); ok {
+		return ReasoningEffortLadder[rank]
+	}
+	b := []byte(effort)
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
+		}
+	}
+	if len(b) > maxLoggedValueLen {
+		return string(b[:maxLoggedValueLen]) + "..."
+	}
+	return string(b)
 }
 
 // resolveChatTemplateEffort maps a client's reasoning_effort onto the value to
@@ -469,7 +507,16 @@ func translateReasoning(body []byte, row *Row) ([]byte, []Change, error) {
 	// upstream that only understands the native control doesn't reject it.
 	delete(bodyMap, reasoningEffortKey)
 
-	changes := []Change{{Param: reasoningEffortKey, Action: ActionTranslated, To: nativeParam}}
+	// From carries the reasoning_effort this step was given (the client's,
+	// or under NormalizeWithRules the rules' rewrite of it; see Change.From).
+	// Off the ladder ("none" aside) it is client text, sanitized and cut to
+	// 64 bytes plus "...", not one of a fixed set: not a metric label, and
+	// not for a per-request log where the caller logs no request content
+	// (the broker's, D15). Whether the row expressed
+	// that level is the caller's to
+	// work out from the row: on an on/off switch every level, "minimal"
+	// included, is served at the upstream's default depth.
+	changes := []Change{{Param: reasoningEffortKey, Action: ActionTranslated, From: reportedEffort(effort), To: nativeParam}}
 	modified, err := json.Marshal(bodyMap)
 	if err != nil {
 		return body, changes, fmt.Errorf("failed to marshal reasoning-translated body: %w", err)

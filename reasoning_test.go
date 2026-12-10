@@ -3,6 +3,8 @@ package paramnorm
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -26,9 +28,9 @@ func TestNormalizeReasoningEffort(t *testing.T) {
 	}{
 		{"", reasoningUnset},
 		{"none", reasoningOff},
-		{"minimal", reasoningOff},
+		{"minimal", reasoningOn}, // the lowest level of thinking, not off
 		{"NONE", reasoningOff},
-		{"  minimal  ", reasoningOff},
+		{"  minimal  ", reasoningOn},
 		{"low", reasoningOn},
 		{"medium", reasoningOn},
 		{"high", reasoningOn},
@@ -312,7 +314,8 @@ func TestTranslateReasoning_GradedChatTemplateEffort(t *testing.T) {
 		{"medium resolves down", "medium", true, "low"},
 		// Off is fully expressed by the gate; a depth would contradict it.
 		{"none writes no depth", "none", false, nil},
-		{"minimal writes no depth", "minimal", false, nil},
+		// minimal is the lowest thinking level: on, at the shallowest declared depth
+		{"minimal resolves to the shallowest level", "minimal", true, "low"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -815,9 +818,11 @@ func TestTranslateReasoning_DeclaredThinkingTypes(t *testing.T) {
 		{"m3 low", []string{"adaptive", "disabled"}, "low", "adaptive"},
 		{"m3 medium", []string{"adaptive", "disabled"}, "medium", "adaptive"},
 		{"m3 none", []string{"adaptive", "disabled"}, "none", "disabled"},
-		{"m3 minimal", []string{"adaptive", "disabled"}, "minimal", "disabled"},
+		{"m3 minimal", []string{"adaptive", "disabled"}, "minimal", "adaptive"},
 		{"cannot disable high", []string{"adaptive", "enabled"}, "high", "adaptive"},
 		{"cannot disable none", []string{"adaptive", "enabled"}, "none", ""},
+		// used to be forwarded untouched (minimal read as off, which this row cannot do)
+		{"cannot disable minimal", []string{"adaptive", "enabled"}, "minimal", "adaptive"},
 		{"enabled declared", []string{"enabled", "disabled"}, "high", "enabled"},
 	}
 	for _, tt := range tests {
@@ -861,5 +866,136 @@ func TestTranslateReasoning_DeclaredThinkingTypesExplicitNativeWins(t *testing.T
 	}
 	if !bytes.Equal(got, body) {
 		t.Errorf("body = %s, want it forwarded unchanged", got)
+	}
+}
+
+// TestTranslateReasoning_MinimalIsLowestThinking: "minimal" is the lowest level of
+// thinking (OpenAI, OpenRouter, and the routing rules), so every dialect turns
+// thinking on for it, at the shallowest declared depth where the row declares
+// levels; only "none" turns it off.
+func TestTranslateReasoning_MinimalIsLowestThinking(t *testing.T) {
+	tests := []struct {
+		name   string
+		row    *Row
+		effort string
+		want   string // the body after translation, without model / messages
+	}{
+		{"chat_template_kwargs, no levels", newTestRow("reasoning_effort", "chat_template_kwargs"), "minimal",
+			`{"chat_template_kwargs":{"enable_thinking":true}}`},
+		{"chat_template_kwargs, levels", newTestRowWithLevels([]string{"low", "high"}, "reasoning_effort", "chat_template_kwargs"), "minimal",
+			`{"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`},
+		{"chat_template_kwargs, levels from minimal", newTestRowWithLevels([]string{"minimal", "high"}, "reasoning_effort", "chat_template_kwargs"), "minimal",
+			`{"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"minimal"}}`},
+		{"enable_thinking", newTestRow("reasoning_effort", "enable_thinking"), "minimal", `{"enable_thinking":true}`},
+		{"thinking, undeclared types", newTestRow("reasoning_effort", "thinking"), "minimal", `{"thinking":{"type":"enabled"}}`},
+		{"reasoning object", newTestRow("reasoning_effort", "reasoning"), "minimal", `{"reasoning":{"enabled":true}}`},
+		// none is still off everywhere
+		{"none, chat_template_kwargs", newTestRow("reasoning_effort", "chat_template_kwargs"), "none",
+			`{"chat_template_kwargs":{"enable_thinking":false}}`},
+		{"none, enable_thinking", newTestRow("reasoning_effort", "enable_thinking"), "none", `{"enable_thinking":false}`},
+		{"none, thinking", newTestRow("reasoning_effort", "thinking"), "none", `{"thinking":{"type":"disabled"}}`},
+		{"none, reasoning object", newTestRow("reasoning_effort", "reasoning"), "none", `{"reasoning":{"enabled":false}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"reasoning_effort":"` + tt.effort + `"}`)
+			got, changes, err := translateReasoning(body, tt.row)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var gotV, wantV interface{}
+			if err := json.Unmarshal(got, &gotV); err != nil {
+				t.Fatalf("invalid json %s: %v", got, err)
+			}
+			if err := json.Unmarshal([]byte(tt.want), &wantV); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(gotV, wantV) {
+				t.Errorf("body = %s, want %s", got, tt.want)
+			}
+			if len(changes) != 1 || changes[0].Action != ActionTranslated {
+				t.Errorf("changes = %+v, want one translation", changes)
+			}
+		})
+	}
+}
+
+// A row whose declared thinking types cannot turn thinking on gets "minimal"
+// forwarded untouched, like any other thinking-on effort.
+func TestTranslateReasoning_MinimalWhereThinkingCannotTurnOn(t *testing.T) {
+	row := newTestRow("reasoning_effort", "thinking")
+	row.ThinkingTypes = []string{"disabled"}
+	body := []byte(`{"reasoning_effort":"minimal"}`)
+	got, changes, err := translateReasoning(body, row)
+	if err != nil || string(got) != string(body) || changes != nil {
+		t.Fatalf("got %s %+v %v, want the body untouched", got, changes, err)
+	}
+}
+
+// Through Normalize: "minimal" is translated as thinking on, the change carries
+// the client's value, and DryRun reports it without touching the body.
+func TestNormalize_MinimalReasoning(t *testing.T) {
+	row := &Row{SupportedParameters: []string{"reasoning_effort", "enable_thinking"}}
+	body := `{"model":"m","reasoning_effort":"minimal","messages":[]}`
+	on, err := Normalize(Request{Body: []byte(body), Format: APIFormatOpenAI}, row, Options{Translate: On})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]interface{}
+	if err := json.Unmarshal(on.Body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["enable_thinking"] != true || out["reasoning_effort"] != nil {
+		t.Errorf("body = %s, want enable_thinking true and reasoning_effort consumed", on.Body)
+	}
+	if len(on.Applied) != 1 || on.Applied[0].From != "minimal" || on.Applied[0].To != "enable_thinking" {
+		t.Errorf("applied = %+v, want one translation from minimal", on.Applied)
+	}
+	dry, err := Normalize(Request{Body: []byte(body), Format: APIFormatOpenAI}, row, Options{Translate: DryRun})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(dry.Body) != body {
+		t.Errorf("dry-run body = %s, want untouched", dry.Body)
+	}
+	if len(dry.Skipped) != 1 || dry.Skipped[0].From != "minimal" {
+		t.Errorf("skipped = %+v, want the minimal translation reported", dry.Skipped)
+	}
+}
+
+// The translation reports the client's value: canonical for ladder values and
+// "none" (on and off alike), sanitized and capped for anything else.
+func TestTranslateReasoning_ReportsEffort(t *testing.T) {
+	long := strings.Repeat("x", 100)
+	tests := []struct{ effort, want string }{
+		{"minimal", "minimal"},
+		{"  Minimal ", "minimal"},
+		{"HIGH", "high"},
+		{"none", "none"},
+		{" NONE\n", "none"},
+		{"turbo", "turbo"},
+		{"a\nb\x00c", "a?b?c"},
+		{"é", "??"},
+		{long, strings.Repeat("x", 64) + "..."},
+		// boundaries: DEL is not printable; space and ~ are
+		{"a\x7fb", "a?b"},
+		{" Turbo~", " Turbo~"},
+		// exactly the cap is kept whole; one over is cut
+		{strings.Repeat("y", 64), strings.Repeat("y", 64)},
+		{strings.Repeat("y", 65), strings.Repeat("y", 64) + "..."},
+		// the raw value is reported off the ladder, not a lower-cased one
+		{"Turbo", "Turbo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"reasoning_effort": tt.effort})
+			_, changes, err := translateReasoning(body, newTestRow("reasoning_effort", "enable_thinking"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(changes) != 1 || changes[0].From != tt.want {
+				t.Errorf("changes = %+v, want From %q", changes, tt.want)
+			}
+		})
 	}
 }
