@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "version": 4,
+  "version": 5,
   "env": "any",
-  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from probes (staging, and mainnet for glm-5.3 on /v1/messages; chat: 2026-12-02, all five rows; /v1/messages: 2026-12-07, two rows, and glm-5.3 on 2026-12-09 on mainnet, its staging broker not being reachable; the other two rows do not serve the surface; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Until the broker carries out rules (Step 8), a translation it does not perform yet is written as what the row does today (ignored).",
+  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from probes (staging, and mainnet for glm-5.3 on /v1/messages; chat: 2026-12-02, all five rows; /v1/messages: 2026-12-07, two rows, and glm-5.3 on 2026-12-09 on mainnet, its staging broker not being reachable; the other two rows do not serve the surface; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Translations are written as translations: the broker carries out these rules for its own row (D16, K26) from the broker release that calls NormalizeWithRules (library v0.4.0 or later); a broker before that does not. While the router only plans broker rows (dry run counts) it may take this version before that broker release; once it avoids broker rows by rule, it takes a version that adds a translation only after that broker release. A body over 1 MiB is not planned, by the router or the broker alike (library MaxRulesBody, router ParamPlanMaxBody): the rules' drops and translations do not reach it (the broker still applies the rules' cap and levels). The router measures the body it routes on (for a sealed request the preview's, without the sealed fields), the broker the one it forwards, so near the bound the two can differ. The two thinking-off translations on the 0GM rows were checked on staging on 2026-12-09 (content and length, three runs each).",
   "families": [],
   "rows": [
     {
@@ -34,7 +34,7 @@
         "seed": "supported",
         "stop": "supported",
         "thinking.type": {
-          "disabled": "ignored"
+          "disabled": "translate:chat_template_kwargs"
         },
         "tool_choice": {
           "auto": "supported",
@@ -51,7 +51,7 @@
       },
       "source": {
         "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
-        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens); a self-hosted broker drops top-level enable_thinking before the rules run (not on its engine field allowlist), so the engine never receives it and no translation can reach it",
         "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "max_tokens": "declared max_completion_tokens on /v1/providers",
         "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
@@ -60,14 +60,14 @@
         "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
         "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
-        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker writes it (from the broker release that calls NormalizeWithRules (library v0.4.0 or later)) as chat_template_kwargs.enable_thinking false, which turns thinking off (2026-12-02 probe: reasoning tokens 0; 2026-12-09 staging check, 3 runs each on a question that thinks by default: no reasoning, the content only the answer, 17 to 22 output tokens against 573 to 1477)",
         "tool_choice": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "top_k": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
         "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
       },
-      "note": "Thinking turns off through reasoning_effort none or chat_template_kwargs; top-level enable_thinking false and thinking disabled are ignored (it thinks anyway) until the broker translates them (Step 8). Levels are not written: short prompts showed no difference between them (an on/off row; design 11-29). minimal is not written (the broker turns it off today). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row."
+      "note": "Thinking turns off through reasoning_effort none or chat_template_kwargs; thinking disabled is ignored by the engine (it thinks anyway), so the broker writes it as chat_template_kwargs (from the broker release that calls NormalizeWithRules (library v0.4.0 or later)); top-level enable_thinking false is ignored (the self-hosted broker drops the field before the rules run). Levels are not written: short prompts showed no difference between them (an on/off row; design 11-29). minimal is not written: it is the lowest level of thinking (11-25), which on an on/off row is thinking on at the default depth (before this version the broker turned it off). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row."
     },
     {
       "identity": "",
@@ -98,7 +98,7 @@
         "seed": "ignored",
         "stop": "supported",
         "thinking.type": {
-          "disabled": "ignored"
+          "disabled": "translate:chat_template_kwargs"
         },
         "tools": {
           "function": "rejected"
@@ -107,21 +107,21 @@
         "verbosity": "ignored"
       },
       "source": {
-        "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
-        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "chat_template_kwargs.enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens); 2026-12-09 staging check (the content, not reasoning tokens): see thinking.type",
+        "enable_thinking": "staging probe 2026-12-02 (--reasoning, reasoning tokens); a self-hosted broker drops top-level enable_thinking before the rules run (not on its engine field allowlist), so the engine never receives it and no translation can reach it",
         "logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "max_tokens": "declared max_completion_tokens on /v1/providers",
         "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
-        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); none alone: 2026-12-09 staging check (3 runs on a question that thinks by default, judged by the content since this row has no reasoning parser: no thinking in the content, 89 to 122 output tokens against 463 to 564)",
         "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "seed": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
-        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens)",
+        "thinking.type": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker writes it (from the broker release that calls NormalizeWithRules (library v0.4.0 or later)) as chat_template_kwargs.enable_thinking false, which turns thinking off (this row has no reasoning parser, so reasoning tokens say nothing here; 2026-12-09 staging check, 3 runs each on a question that thinks by default: no thinking in the content (the answer and a one-line check), 23 to 89 output tokens against 463 to 564 with the thinking written in the content)",
         "tools": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
       },
-      "note": "Thinking turns off through reasoning_effort none or chat_template_kwargs; top-level enable_thinking false and thinking disabled are ignored (it thinks anyway) until the broker translates them (Step 8). Levels are not written: short prompts showed no difference between them (an on/off row; design 11-29). minimal is not written (the broker turns it off today). Tool calls are not implemented (400). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. Non-strict json_schema was not probed (the test sent strict) and is not written."
+      "note": "Thinking turns off through reasoning_effort none or chat_template_kwargs; thinking disabled is ignored by the engine (it thinks anyway), so the broker writes it as chat_template_kwargs (from the broker release that calls NormalizeWithRules (library v0.4.0 or later)); top-level enable_thinking false is ignored (the self-hosted broker drops the field before the rules run). Levels are not written: short prompts showed no difference between them (an on/off row; design 11-29). minimal is not written: it is the lowest level of thinking (11-25), which on an on/off row is thinking on at the default depth (before this version the broker turned it off). Tool calls are not implemented (400). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. Non-strict json_schema was not probed (the test sent strict) and is not written."
     },
     {
       "identity": "",
@@ -183,7 +183,7 @@
           "low": "supported",
           "max": "supported",
           "medium": "translate:level:low",
-          "minimal": "ignored",
+          "minimal": "translate:level:low",
           "none": "ignored",
           "xhigh": "translate:level:high"
         },
@@ -215,7 +215,7 @@
         "max_tokens": "declared max_completion_tokens on /v1/providers",
         "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "parallel_tool_calls": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
-        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker resolves medium to low and xhigh to high (the GLM-5.3 template takes low / high / max; 0g-serving-broker reasoning.go)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker resolves medium to low and xhigh to high (the GLM-5.3 template takes low / high / max; this library's reasoning.go, moved from the broker); minimal is the lowest level of thinking (11-25), written low by the broker from these rules (from the broker release that calls NormalizeWithRules (library v0.4.0 or later))",
         "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
         "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
@@ -226,7 +226,7 @@
         "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
       },
-      "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal gets the default (deepest) thinking today, so it is ignored until the broker translates it to low (Step 8). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
+      "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal is the lowest level of thinking: the broker writes it low from the broker release that calls NormalizeWithRules (library v0.4.0 or later) (before, it got the default, deepest thinking). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
     },
     {
       "identity": "",
@@ -253,7 +253,7 @@
           "low": "supported",
           "max": "supported",
           "medium": "translate:level:low",
-          "minimal": "ignored",
+          "minimal": "translate:level:low",
           "none": "ignored",
           "xhigh": "translate:level:high"
         },
@@ -286,7 +286,7 @@
         "max_tokens": "declared max_completion_tokens on /v1/providers",
         "n": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "parallel_tool_calls": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
-        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker resolves medium to low and xhigh to high (the GLM-5.3 template takes low / high / max; 0g-serving-broker reasoning.go)",
+        "reasoning_effort": "staging probe 2026-12-02 (--reasoning, reasoning tokens); the broker resolves medium to low and xhigh to high (the GLM-5.3 template takes low / high / max; this library's reasoning.go, moved from the broker); minimal is the lowest level of thinking (11-25), written low by the broker from these rules (from the broker release that calls NormalizeWithRules (library v0.4.0 or later))",
         "response_format": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "seed": "staging probe 2026-12-02; the probe marked it not measured because the bad-value control was refused, but the refusal text is the engine's, so the value reached it",
         "stop": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
@@ -297,7 +297,7 @@
         "top_logprobs": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)",
         "verbosity": "staging probe 2026-12-02 (param-probe --brokers via the gateway, pinned)"
       },
-      "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal gets the default (deepest) thinking today, so it is ignored until the broker translates it to low (Step 8). A required or named tool_choice is answered without a tool call (5 of 5 each, 2026-12-02). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
+      "note": "Thinking cannot be turned off (the glm45 reasoning parser is always on): every off spelling probed thinks anyway. minimal is the lowest level of thinking: the broker writes it low from the broker release that calls NormalizeWithRules (library v0.4.0 or later) (before, it got the default, deepest thinking). A required or named tool_choice is answered without a tool call (5 of 5 each, 2026-12-02). thinking.budget_tokens is ignored on this row (it thinks as before) but not written: a translate-class value written ignored avoids the row. glm-5.3's required / named tool_choice results are single samples."
     },
     {
       "identity": "",
