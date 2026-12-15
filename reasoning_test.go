@@ -818,10 +818,11 @@ func TestTranslateReasoning_DeclaredThinkingTypes(t *testing.T) {
 		{"m3 low", []string{"adaptive", "disabled"}, "low", "adaptive"},
 		{"m3 medium", []string{"adaptive", "disabled"}, "medium", "adaptive"},
 		{"m3 none", []string{"adaptive", "disabled"}, "none", "disabled"},
-		{"m3 minimal", []string{"adaptive", "disabled"}, "minimal", "adaptive"},
+		// no graded depth: minimal is off where off can be written (Kai 12-15)
+		{"m3 minimal", []string{"adaptive", "disabled"}, "minimal", "disabled"},
 		{"cannot disable high", []string{"adaptive", "enabled"}, "high", "adaptive"},
 		{"cannot disable none", []string{"adaptive", "enabled"}, "none", ""},
-		// used to be forwarded untouched (minimal read as off, which this row cannot do)
+		// off cannot be written: on, rather than forwarding a level the row may refuse
 		{"cannot disable minimal", []string{"adaptive", "enabled"}, "minimal", "adaptive"},
 		{"enabled declared", []string{"enabled", "disabled"}, "high", "enabled"},
 	}
@@ -870,9 +871,9 @@ func TestTranslateReasoning_DeclaredThinkingTypesExplicitNativeWins(t *testing.T
 }
 
 // TestTranslateReasoning_MinimalIsLowestThinking: "minimal" is the lowest level of
-// thinking (OpenAI, OpenRouter, and the routing rules), so every dialect turns
-// thinking on for it, at the shallowest declared depth where the row declares
-// levels; only "none" turns it off.
+// thinking (OpenAI, OpenRouter, and the routing rules): at the shallowest
+// declared depth where the row declares levels; where it has only on and off,
+// off, the nearer (Kai 12-15). "none" is off everywhere.
 func TestTranslateReasoning_MinimalIsLowestThinking(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -881,14 +882,21 @@ func TestTranslateReasoning_MinimalIsLowestThinking(t *testing.T) {
 		want   string // the body after translation, without model / messages
 	}{
 		{"chat_template_kwargs, no levels", newTestRow("reasoning_effort", "chat_template_kwargs"), "minimal",
+			`{"chat_template_kwargs":{"enable_thinking":false}}`},
+		{"chat_template_kwargs, levels it cannot read", newTestRowWithLevels([]string{"turbo"}, "reasoning_effort", "chat_template_kwargs"), "minimal",
+			`{"chat_template_kwargs":{"enable_thinking":false}}`},
+		{"chat_template_kwargs, no levels, low stays on", newTestRow("reasoning_effort", "chat_template_kwargs"), "low",
 			`{"chat_template_kwargs":{"enable_thinking":true}}`},
+		{"chat_template_kwargs, no levels, spelled Minimal", newTestRow("reasoning_effort", "chat_template_kwargs"), " Minimal ",
+			`{"chat_template_kwargs":{"enable_thinking":false}}`},
 		{"chat_template_kwargs, levels", newTestRowWithLevels([]string{"low", "high"}, "reasoning_effort", "chat_template_kwargs"), "minimal",
 			`{"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`},
 		{"chat_template_kwargs, levels from minimal", newTestRowWithLevels([]string{"minimal", "high"}, "reasoning_effort", "chat_template_kwargs"), "minimal",
 			`{"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"minimal"}}`},
-		{"enable_thinking", newTestRow("reasoning_effort", "enable_thinking"), "minimal", `{"enable_thinking":true}`},
-		{"thinking, undeclared types", newTestRow("reasoning_effort", "thinking"), "minimal", `{"thinking":{"type":"enabled"}}`},
-		{"reasoning object", newTestRow("reasoning_effort", "reasoning"), "minimal", `{"reasoning":{"enabled":true}}`},
+		{"enable_thinking", newTestRow("reasoning_effort", "enable_thinking"), "minimal", `{"enable_thinking":false}`},
+		{"enable_thinking, levels declared (written only through chat_template_kwargs)", newTestRowWithLevels([]string{"low", "high"}, "reasoning_effort", "enable_thinking"), "minimal", `{"enable_thinking":false}`},
+		{"thinking, undeclared types", newTestRow("reasoning_effort", "thinking"), "minimal", `{"thinking":{"type":"disabled"}}`},
+		{"reasoning object", newTestRow("reasoning_effort", "reasoning"), "minimal", `{"reasoning":{"enabled":false}}`},
 		// none is still off everywhere
 		{"none, chat_template_kwargs", newTestRow("reasoning_effort", "chat_template_kwargs"), "none",
 			`{"chat_template_kwargs":{"enable_thinking":false}}`},
@@ -920,19 +928,73 @@ func TestTranslateReasoning_MinimalIsLowestThinking(t *testing.T) {
 	}
 }
 
-// A row whose declared thinking types cannot turn thinking on gets "minimal"
-// forwarded untouched, like any other thinking-on effort.
+// "minimal" beside a switch that asks for thinking (other than the row's own
+// control) is on, not off (Kai 12-15: the explicit on keeps thinking).
+func TestTranslateReasoning_MinimalBesideAnOnSwitchThinks(t *testing.T) {
+	ctk := newTestRow("reasoning_effort", "chat_template_kwargs")
+	et := newTestRow("reasoning_effort", "enable_thinking")
+	for _, c := range []struct {
+		name, in, want string
+		row            *Row
+	}{
+		{"thinking enabled", `{"reasoning_effort":"minimal","thinking":{"type":"enabled"}}`,
+			`{"thinking":{"type":"enabled"},"chat_template_kwargs":{"enable_thinking":true}}`, ctk},
+		{"thinking adaptive", `{"reasoning_effort":"minimal","thinking":{"type":"adaptive"}}`,
+			`{"thinking":{"type":"adaptive"},"enable_thinking":true}`, et},
+		{"thinking type not a string", `{"reasoning_effort":"minimal","thinking":{"type":1}}`,
+			`{"thinking":{"type":1},"enable_thinking":true}`, et},
+		{"enable_thinking true", `{"reasoning_effort":"minimal","enable_thinking":true}`,
+			`{"enable_thinking":true,"chat_template_kwargs":{"enable_thinking":true}}`, ctk},
+		{"enable_thinking a string", `{"reasoning_effort":"minimal","enable_thinking":"true"}`,
+			`{"enable_thinking":"true","chat_template_kwargs":{"enable_thinking":true}}`, ctk},
+		{"chat_template_kwargs.thinking true", `{"reasoning_effort":"minimal","chat_template_kwargs":{"thinking":true}}`,
+			`{"chat_template_kwargs":{"thinking":true},"enable_thinking":true}`, et},
+		{"chat_template_kwargs.enable_thinking true", `{"reasoning_effort":"minimal","chat_template_kwargs":{"enable_thinking":true}}`,
+			`{"chat_template_kwargs":{"enable_thinking":true},"enable_thinking":true}`, et},
+		// off switches and nulls do not ask for thinking: minimal is off
+		{"thinking disabled", `{"reasoning_effort":"minimal","thinking":{"type":" Disabled "}}`,
+			`{"thinking":{"type":" Disabled "},"chat_template_kwargs":{"enable_thinking":false}}`, ctk},
+		{"enable_thinking false", `{"reasoning_effort":"minimal","enable_thinking":false}`,
+			`{"enable_thinking":false,"chat_template_kwargs":{"enable_thinking":false}}`, ctk},
+		{"enable_thinking null", `{"reasoning_effort":"minimal","enable_thinking":null}`,
+			`{"enable_thinking":null,"chat_template_kwargs":{"enable_thinking":false}}`, ctk},
+		{"thinking type null", `{"reasoning_effort":"minimal","thinking":{"type":null}}`,
+			`{"thinking":{"type":null},"enable_thinking":false}`, et},
+		{"chat_template_kwargs.thinking false", `{"reasoning_effort":"minimal","chat_template_kwargs":{"thinking":false}}`,
+			`{"chat_template_kwargs":{"thinking":false},"enable_thinking":false}`, et},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, _, err := translateReasoning([]byte(c.in), c.row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var g, w interface{}
+			if json.Unmarshal(got, &g) != nil || json.Unmarshal([]byte(c.want), &w) != nil || !reflect.DeepEqual(g, w) {
+				t.Errorf("body = %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// A row whose declared thinking types can only turn thinking off gets
+// "minimal" as off (no graded depth), not forwarded as sent.
 func TestTranslateReasoning_MinimalWhereThinkingCannotTurnOn(t *testing.T) {
 	row := newTestRow("reasoning_effort", "thinking")
 	row.ThinkingTypes = []string{"disabled"}
 	body := []byte(`{"reasoning_effort":"minimal"}`)
 	got, changes, err := translateReasoning(body, row)
+	if err != nil || string(got) != `{"thinking":{"type":"disabled"}}` || len(changes) != 1 {
+		t.Fatalf("got %s %+v %v, want thinking disabled", got, changes, err)
+	}
+	// low cannot be written on such a row: forwarded as sent, as before.
+	body = []byte(`{"reasoning_effort":"low"}`)
+	got, changes, err = translateReasoning(body, row)
 	if err != nil || string(got) != string(body) || changes != nil {
 		t.Fatalf("got %s %+v %v, want the body untouched", got, changes, err)
 	}
 }
 
-// Through Normalize: "minimal" is translated as thinking on, the change carries
+// Through Normalize: "minimal" on an on/off row is translated as thinking off, the change carries
 // the client's value, and DryRun reports it without touching the body.
 func TestNormalize_MinimalReasoning(t *testing.T) {
 	row := &Row{SupportedParameters: []string{"reasoning_effort", "enable_thinking"}}
@@ -945,8 +1007,8 @@ func TestNormalize_MinimalReasoning(t *testing.T) {
 	if err := json.Unmarshal(on.Body, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out["enable_thinking"] != true || out["reasoning_effort"] != nil {
-		t.Errorf("body = %s, want enable_thinking true and reasoning_effort consumed", on.Body)
+	if out["enable_thinking"] != false || out["reasoning_effort"] != nil {
+		t.Errorf("body = %s, want enable_thinking false and reasoning_effort consumed", on.Body)
 	}
 	if len(on.Applied) != 1 || on.Applied[0].From != "minimal" || on.Applied[0].To != "enable_thinking" {
 		t.Errorf("applied = %+v, want one translation from minimal", on.Applied)

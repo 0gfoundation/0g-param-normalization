@@ -73,6 +73,43 @@ func TestNormalizeWithRulesBrokerRows(t *testing.T) {
 		{"glm minimal is low", nwrGLM, nwrGLMRow(), APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":10}`,
 			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesPlanned, true, 1},
+		// A config with only on/off (no levels): minimal is off there, the
+		// rules' level put back to minimal (Kai 12-15, plan A).
+		{"glm minimal on an on/off config is off", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","max_tokens":10}`,
+			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 0},
+		{"glm minimal on an on/off config, other rule changes kept", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","parallel_tool_calls":false,"max_tokens":10}`,
+			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 1},
+		{"0GM off and minimal on an on/off config: the off as the rules write it", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","thinking":{"type":"disabled"},"max_tokens":10}`,
+			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 2},
+		{"glm minimal on a config with no switch: the rules' level as written", nwrGLM,
+			&Row{SupportedParameters: []string{"reasoning_effort", "max_tokens"}, MaxCompletionTokens: 1000}, APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","max_tokens":10}`,
+			`{"reasoning_effort":"low","max_tokens":10}`, RulesPlanned, true, 1},
+		{"glm minimal on an on/off config beside thinking enabled: on", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","enable_thinking":true,"max_tokens":10}`,
+			`{"max_tokens":10,"enable_thinking":true,"chat_template_kwargs":{"enable_thinking":true}}`, RulesPlanned, true, 1},
+		{"0GM minimal beside thinking enabled thinks", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","thinking":{"type":"enabled"},"max_tokens":10}`,
+			`{"max_tokens":10,"thinking":{"type":"enabled"},"chat_template_kwargs":{"enable_thinking":true}}`, RulesPlanned, true, 0},
+		{"glm minimal on an on/off config, native switch off set by the client: the rules' level", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","chat_template_kwargs":{"enable_thinking":false},"max_tokens":10}`,
+			`{"reasoning_effort":"low","chat_template_kwargs":{"enable_thinking":false},"max_tokens":10}`, RulesPlanned, true, 1},
+		{"glm minimal on an on/off config keeps a large seed", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","seed":12345678901234567890123,"max_tokens":10}`,
+			`{"seed":12345678901234567890123,"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 0},
+		{"glm minimal on an enable_thinking config with levels (it cannot write them): off", nwrGLM,
+			&Row{SupportedParameters: []string{"reasoning_effort", "enable_thinking", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 1000}, APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","max_tokens":10}`,
+			`{"max_tokens":10,"enable_thinking":false}`, RulesPlanned, true, 0},
+		{"glm medium on an on/off config thinks", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"medium","max_tokens":10}`,
+			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":true}}`, RulesPlanned, true, 1},
+		{"glm minimal on an on/off config, native switch set by the client", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"minimal","chat_template_kwargs":{"enable_thinking":true},"max_tokens":10}`,
+			`{"reasoning_effort":"low","chat_template_kwargs":{"enable_thinking":true},"max_tokens":10}`, RulesPlanned, true, 1},
 		{"flash minimal is low", nwrFlash, nwrGLMRow(), APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":10}`,
 			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesPlanned, true, 1},
@@ -94,8 +131,11 @@ func TestNormalizeWithRulesBrokerRows(t *testing.T) {
 		{"SIA thinking disabled, seed dropped", nwrSIA, nwrOnOffRow(), APIFormatOpenAI,
 			`{"thinking":{"type":"disabled"},"seed":1,"max_tokens":10}`,
 			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 2},
-		{"0GM minimal thinks (an on/off row)", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
+		{"0GM minimal is off (an on/off row)", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":10}`,
+			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 0},
+		{"0GM low thinks (an on/off row)", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
+			`{"reasoning_effort":"low","max_tokens":10}`,
 			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":true}}`, RulesPlanned, true, 0},
 		// The output cap is the rules' for the surface, not the Row's.
 		{"0GM cap from the rules", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
@@ -783,5 +823,33 @@ func TestNormalizeWithRulesCapPerSurface(t *testing.T) {
 		if err != nil || !res.CapFromRules || !jsonEq(t, res.Body, c.want) {
 			t.Errorf("%s: %s cap %v %v, want %s", c.format, res.Body, res.CapFromRules, err, c.want)
 		}
+	}
+}
+
+// The extra decode of minimalOnOnOffRow keeps numbers as sent; with the
+// translation off it changes nothing; the rules' dry run reports what a real
+// run does.
+func TestNormalizeWithRulesMinimalOnOnOffRowEdges(t *testing.T) {
+	rs := builtinForTest(t)
+	res, err := NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"minimal","seed":12345678901234567890123,"max_tokens":10}`), Format: APIFormatOpenAI},
+		rs, nwrGLM, nwrOnOffRow(), allRules)
+	if err != nil || !bytes.Contains(res.Body, []byte(`"seed":12345678901234567890123`)) {
+		t.Errorf("seed: %s %v", res.Body, err)
+	}
+
+	noTranslate := allRules
+	noTranslate.Translate = Off
+	res, _ = NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"minimal","max_tokens":10}`), Format: APIFormatOpenAI},
+		rs, nwrGLM, nwrOnOffRow(), noTranslate)
+	if !jsonEq(t, res.Body, `{"reasoning_effort":"low","max_tokens":10}`) || len(res.RuleChanges) != 1 {
+		t.Errorf("translate off: %s %+v", res.Body, res.RuleChanges)
+	}
+
+	dry := allRules
+	dry.Rules = DryRun
+	res, _ = NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"minimal","max_tokens":10}`), Format: APIFormatOpenAI},
+		rs, nwrGLM, nwrOnOffRow(), dry)
+	if len(res.RuleChanges) != 0 || !res.RulesDryRun {
+		t.Errorf("dry run reports %+v, a real run makes none", res.RuleChanges)
 	}
 }

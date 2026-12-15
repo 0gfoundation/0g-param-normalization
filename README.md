@@ -129,7 +129,12 @@ The data is JSON (`rules/builtin.json` is compiled in):
   another off switch, never a level; `thinking.type: between_tools` (thinking
   only between tool calls) is held to the same translation limit but is not
   off, so a thinking budget still counts; `minimal` is the
-  lowest level (for rules and for `Normalize` alike). Anything
+  lowest level (for rules and for `Normalize` alike); `Normalize` writes it
+  as off on a row with only an on / off switch (no level it can write), the
+  nearer of the two, and as on where the row cannot write off (a
+  `thinking` row whose declared types lack `disabled`) or where another
+  switch in the request asks for thinking (`thinking.type` enabled,
+  `enable_thinking: true`, …). Anything
   else fails to load, as do duplicate keys, rows, sites and families, keys
   that are not lower-case and any backslash escape, so rule data can never target `messages`, `model`, media,
   engine controls or any other field, and reads the same to a reviewer as to
@@ -164,10 +169,12 @@ The data is JSON (`rules/builtin.json` is compiled in):
   measured there (none serves `/v1/responses`). A translation written
   here is one the broker performs for its own row (D16) from its release that
   calls `NormalizeWithRules` (v0.4.0 or later); an older broker does not.
-  While the router only plans broker rows (dry run counts) it may take such a
-  version before that broker release; once it avoids broker rows by rule, it
-  takes a version that adds a translation, or changes what `Plan` counts as
-  served on such a row (off wins over a level), only after that broker release. A Store that holds other rules
+  The router judges broker rows only under enforce on a request with
+  `require_parameters` (elsewhere it only counts them in its dry run, and
+  may take any version first); for that judgement it takes a version that
+  adds a translation, or changes what `Plan` counts as served on such a row
+  (off wins over a level), only after that broker release, or the value has
+  no effect there until then. A Store that holds other rules
   starts from `EmptyRules()`, not from them. The router uses no Store: it
   adds the built-in rows to its supply-line bundle and calls `ParseRules` on
   the result, so its `Ruleset.Hash` is of that merged bundle, not of either
@@ -313,7 +320,11 @@ request's surface (chat for
 3. on a `Row` that writes a graded level (`ReasoningEffortLevels`), for a
    level the rules have a verdict on, the levels are the ones the rules say
    the row supports, so the rules' level reaches the engine as it is; a
-   level no rule covers is resolved against the `Row`'s, as before;
+   level no rule covers is resolved against the `Row`'s, as before; on a
+   `Row` with only an on / off switch a client's `minimal` is written as off,
+   even where the rules translate it to a level (with `Translate` on; not where another switch in
+   the request asks for thinking, nor where the client set the row's own
+   switch: the rules' level then goes as written);
 4. `Normalize` runs on the result with the `Row` for everything else (the
    `max_tokens` spelling, how thinking is written for the engine, the request
    profile).
