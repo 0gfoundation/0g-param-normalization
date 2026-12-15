@@ -1,6 +1,7 @@
 package paramnorm
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,8 +111,12 @@ type RulesResult struct {
 //     lists; one they mark
 //     ignored or rejected is resolved against those supported levels. A
 //     level no rule covers is resolved against the Row's levels, as before
-//     the rules. A Row with no levels writes only on/off, as the config says;
-//     levels are written only through chat_template_kwargs.
+//     the rules. A Row with no levels writes only on/off, as the config says,
+//     and a client's "minimal" there is off even where the rules translate it
+//     to a level (Kai 12-15: minimal is off on an on/off row; not where
+//     another switch in the request asks for thinking, nor where the client
+//     set the row's own switch, see minimalOnOnOffRow); levels are
+//     written only through chat_template_kwargs.
 //
 // Otherwise (Options.Rules Off, or nothing in the rules for the row) the
 // request is handled by Normalize from the Row alone, as before rules
@@ -132,6 +137,11 @@ func NormalizeWithRules(req Request, rules *Ruleset, key RowKey, row *Row, opts 
 	if ep, ok := rulesEndpoint(req.Format); ok && opts.Rules != Off && rules != nil && key.Valid() && safeHasRules(&res, rules, key, ep) {
 		var max int
 		body, max = planAndApply(&res, rules, req.Body, ep, key)
+		if res.Rules != RulesFailed && opts.Translate == On {
+			// Before the dry run's reset: its RuleChanges then report
+			// what a real run would do.
+			body = minimalOnOnOffRow(&res, req.Body, body, row)
+		}
 		if opts.Rules == DryRun {
 			// Reported only: the body and the cap stay as without rules.
 			body, max = req.Body, 0
@@ -169,6 +179,60 @@ func NormalizeWithRules(req Request, rules *Ruleset, key RowKey, row *Row, opts 
 	nres, err := Normalize(Request{Body: body, Format: req.Format}, capRow, opts)
 	res.Result = nres
 	return res, err
+}
+
+// minimalOnOnOffRow puts back a client's reasoning_effort "minimal" the rules
+// rewrote to a level, on a Row where the reasoning translation writes
+// minimal as off (minimalAsOff: no level it can write, a switch that can
+// write off): the translation then writes it as off, as without the rules
+// (Kai 12-15), where the rules' level would have been written as on. The
+// rules' change to it is no longer reported. Only when the reasoning
+// translation runs (Options.Translate On). Not where the client set the
+// native switch itself (the
+// translation then leaves the body alone, and the rules' level is what
+// goes), nor where another switch asks for thinking (switchAsksForThinking:
+// minimal is on there).
+func minimalOnOnOffRow(res *RulesResult, orig, body []byte, row *Row) []byte {
+	if row == nil || bytes.Equal(orig, body) {
+		return body
+	}
+	native := nativeReasoningParam(row)
+	if native == "" {
+		return body
+	}
+	var o map[string]json.RawMessage
+	if json.Unmarshal(orig, &o) != nil {
+		return body
+	}
+	var effort string
+	if json.Unmarshal(o[reasoningEffortKey], &effort) != nil || !minimalAsOff(effort, native, row) {
+		return body
+	}
+	var m map[string]interface{}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if dec.Decode(&m) != nil || m == nil || nativeReasoningParamSet(m, native) || switchAsksForThinking(m) {
+		return body
+	}
+	cur, _ := m[reasoningEffortKey].(string)
+	if _, level := ReasoningEffortRank(strings.ToLower(strings.TrimSpace(cur))); !level || cur == effort {
+		// Not rewritten to another level: dropped (off wins), or written
+		// as off ("none"), or left as sent.
+		return body
+	}
+	m[reasoningEffortKey] = effort
+	out, err := json.Marshal(m)
+	if err != nil {
+		return body
+	}
+	kept := res.RuleChanges[:0:0]
+	for _, ch := range res.RuleChanges {
+		if ch.Param != reasoningEffortKey {
+			kept = append(kept, ch)
+		}
+	}
+	res.RuleChanges = kept
+	return out
 }
 
 // planRules and applyRules are Plan and Apply; a test replaces them to make

@@ -121,19 +121,17 @@ const (
 
 // normalizeReasoningEffort maps an OpenAI reasoning_effort value to a binary
 // intent. Only "none" turns thinking off; any other non-empty effort, "minimal"
-// included, turns it on; absent leaves it unset.
+// included, turns it on; absent leaves it unset. translateReasoning then
+// reads "minimal" as off where the row has no graded depth (minimalAsOff).
 //
-// "minimal" is the lowest level of thinking, not thinking off, as OpenAI and
-// OpenRouter define it. Where the row declares levels
-// (Row.ReasoningEffortLevels) it resolves to the shallowest one; on a row with
-// only an on/off switch it turns thinking on at the upstream's default depth;
-// on a thinking-native row that cannot write thinking on (declared
-// ThinkingTypes without enabled or adaptive; an empty list writes enabled) it
-// is forwarded as sent.
-// That costs more than the "off" the broker wrote before (broker #557
-// approximated it as off when only on/off could be written; #712 kept that to
-// stay consistent across providers). The translation Change carries the
-// value it was given (From); see Change.From.
+// "minimal" is the lowest level of thinking, as OpenAI and OpenRouter define
+// it. Where the row declares levels (Row.ReasoningEffortLevels) it resolves to
+// the shallowest one. Where it does not, the row's switch can only say on or
+// off, and on is the upstream's default depth, the farthest from what
+// "minimal" asks for: it is written as off, as the broker did before (broker
+// #557), unless the row cannot write off (declared ThinkingTypes without
+// disabled), where it is written as on rather than forwarded. The translation
+// Change carries the value it was given (From); see Change.From.
 func normalizeReasoningEffort(effort string) reasoningIntent {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "":
@@ -143,6 +141,62 @@ func normalizeReasoningEffort(effort string) reasoningIntent {
 	default:
 		return reasoningOn
 	}
+}
+
+// switchAsksForThinking reports whether a thinking switch in the body other
+// than the row's own control (which, when set, is forwarded as sent before
+// this is asked) may ask for thinking: thinking.type other than "disabled",
+// or enable_thinking, chat_template_kwargs.enable_thinking or
+// chat_template_kwargs.thinking present and not the boolean false (any
+// string, "false" included, and any number, 0 included: an upstream may
+// read them as on, and Plan reads them as values it cannot read, which off
+// wins stands back for too). Then "minimal" is
+// written as on, not off (Kai 12-15: an explicit on beside the lowest level
+// keeps thinking, as off wins stands back for one).
+func switchAsksForThinking(m map[string]interface{}) bool {
+	on := func(v interface{}, ok bool) bool {
+		b, isBool := v.(bool)
+		return ok && v != nil && !(isBool && !b)
+	}
+	if v, ok := m["enable_thinking"]; on(v, ok) {
+		return true
+	}
+	if t, ok := m["thinking"].(map[string]interface{}); ok {
+		if v, ok := t["type"]; ok && v != nil {
+			s, isStr := v.(string)
+			if !isStr || !strings.EqualFold(strings.TrimSpace(s), "disabled") {
+				return true
+			}
+		}
+	}
+	if c, ok := m["chat_template_kwargs"].(map[string]interface{}); ok {
+		for _, k := range []string{"enable_thinking", "thinking"} {
+			if v, ok := c[k]; on(v, ok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// minimalAsOff reports whether a "minimal" effort is written as thinking off
+// on this row: it has no graded depth for it (its native control is not
+// chat_template_kwargs with declared levels the effort resolves against) and
+// it can write off (a thinking-native row declares a type for off). Kai
+// 12-15: on a row with only on and off, off is the nearer to "minimal".
+// translateReasoning also checks switchAsksForThinking: a switch in the
+// request that asks for thinking keeps it on.
+func minimalAsOff(effort, nativeParam string, row *Row) bool {
+	if strings.ToLower(strings.TrimSpace(effort)) != "minimal" {
+		return false
+	}
+	if nativeParam == nativeParamChatTemplateKwargs && resolveChatTemplateEffort(effort, row.ReasoningEffortLevels) != "" {
+		return false
+	}
+	if nativeParam == nativeParamThinking && resolveThinkingType(false, row.ThinkingTypes) == "" {
+		return false
+	}
+	return true
 }
 
 // reportedEffort is a client's reasoning_effort as a Change reports it: the
@@ -482,6 +536,10 @@ func translateReasoning(body []byte, row *Row) ([]byte, []Change, error) {
 		return body, nil, nil
 	}
 
+	if intent == reasoningOn && minimalAsOff(effort, nativeParam, row) && !switchAsksForThinking(bodyMap) {
+		intent = reasoningOff
+	}
+
 	// Graded depth only applies to a thinking-on request: an off request is fully
 	// expressed by the dialect's own toggle, and no level means "no reasoning".
 	var chatTemplateEffort string
@@ -514,8 +572,8 @@ func translateReasoning(body []byte, row *Row) ([]byte, []Change, error) {
 	// not for a per-request log where the caller logs no request content
 	// (the broker's, D15). Whether the row expressed
 	// that level is the caller's to
-	// work out from the row: on an on/off switch every level, "minimal"
-	// included, is served at the upstream's default depth.
+	// work out from the row: on an on/off switch every level but "minimal"
+	// (written as off, minimalAsOff) is served at the upstream's default depth.
 	changes := []Change{{Param: reasoningEffortKey, Action: ActionTranslated, From: reportedEffort(effort), To: nativeParam}}
 	modified, err := json.Marshal(bodyMap)
 	if err != nil {
