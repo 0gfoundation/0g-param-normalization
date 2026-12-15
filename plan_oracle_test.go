@@ -223,6 +223,36 @@ func isOff(v Value) bool {
 	return false
 }
 
+var oLevel = map[string]bool{"reasoning_effort": true, "reasoning.effort": true, "output_config.effort": true, "chat_template_kwargs.reasoning_effort": true}
+
+// oOffWins: some off in the request is written another way on this row, no off
+// avoids it, and nothing but levels asks for thinking or is unreadable.
+func oOffWins(rr RowRules, cls Classification, req bool) bool {
+	rewritten := 0
+	for _, v := range cls.Values {
+		if v.Class == "?" {
+			return false // any value Apply cannot read: the body goes as sent
+		}
+		onOff := v.Param == "thinking.type" || v.Param == "enable_thinking" || v.Param == "chat_template_kwargs.enable_thinking" || v.Param == "chat_template_kwargs.thinking"
+		holder := v.Param == "thinking" || v.Param == "chat_template_kwargs" || v.Param == "reasoning" || v.Param == "output_config"
+		if (onOff || oLevel[v.Param] || holder) && v.Class == "?" {
+			return false
+		}
+		if isOff(v) {
+			do, _, _ := oDecide(rr, v, req)
+			if do == Avoid {
+				return false
+			}
+			if do == Rewrite {
+				rewritten++
+			}
+		} else if onOff {
+			return false
+		}
+	}
+	return rewritten > 0
+}
+
 var oBudget = map[string]bool{"thinking.budget_tokens": true, "thinking_budget": true, "chat_template_kwargs.thinking_budget": true}
 var oCap = map[string]bool{"max_tokens": true, "max_completion_tokens": true, "max_output_tokens": true}
 
@@ -282,8 +312,12 @@ func planOracle(rs *Ruleset, cls Classification, ep Endpoint, rows []RowKey, opt
 				ptcSent = true
 			}
 		}
+		offWins := oOffWins(rr, cls, opts.RequireParameters)
 		for _, v := range cls.Values {
 			do, tr, nr := oDecide(rr, v, opts.RequireParameters)
+			if offWins && oLevel[v.Param] && !isOff(v) {
+				do, tr, nr = Drop, "", false
+			}
 			if ep == EndpointMessages && ptcSent && v.Param == "tool_choice" && do == Drop && rr.Lookup(v.Param, v.Class).Kind == StatusRejected {
 				do = Avoid
 			}

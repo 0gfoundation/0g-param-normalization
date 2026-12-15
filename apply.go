@@ -17,7 +17,8 @@ import (
 //
 // What Apply leaves as sent:
 //   - values no rule covers (Status unknown): the caller forwards them as
-//     before rules existed;
+//     before rules existed (except a level an off overrides,
+//     Decision.OffWins, which is removed whatever its Status);
 //   - Avoid decisions: the row cannot serve the value, which is routing's
 //     business (a request pinned to the row keeps today's behaviour);
 //   - RowPlan.TruncateTo: the output cap (D10) is not applied here yet;
@@ -27,10 +28,12 @@ import (
 //     (class ?): no drop and no rewrite is made (the rewrites are listed in
 //     Skipped).
 //
-// rp must be a plan of this body on ep (Plan's RowPlan for the row the request
-// goes to), with all its Decisions, not only the ones to carry out: whether
-// an off may be written is decided from the other values' decisions (see
-// ApplyResult.Skipped), so a plan cut down by hand loses that check. When
+// rp must be the plan Plan returned for this body on ep (the RowPlan of the
+// row the request goes to; not one decoded from JSON, which loses the
+// unexported part of an OffWins decision), with all its Decisions, not only
+// the ones to carry out: whether an off may be written is decided from the
+// other values' decisions (see ApplyResult.Skipped), so a plan cut down by
+// hand loses that check. When
 // nothing changes, Body is body itself. An error (ErrNotObject)
 // means the body is not one JSON object; the caller sends it as it came.
 func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
@@ -38,8 +41,9 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	if rp.InvalidKey {
 		return res, nil
 	}
+	decs, overridden := overriddenLevels(body, ep, rp.Decisions)
 	var acts []Decision
-	for _, d := range rp.Decisions {
+	for _, d := range decs {
 		if d.Status.Kind == StatusUnknown {
 			continue
 		}
@@ -57,7 +61,7 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	// drop or rewrite would then be reported while the upstream still sees
 	// the value, so the body is left exactly as it came. Plan avoids the row
 	// for such a value; only a request sent to it regardless gets here.
-	for _, d := range rp.Decisions {
+	for _, d := range decs {
 		if d.Class == ClassUnknown {
 			for _, a := range acts {
 				if a.Do == Rewrite {
@@ -71,10 +75,14 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	if err != nil {
 		return res, err
 	}
+	// First, so that the off finds its field free.
+	for _, d := range removeLevels(ep, doc, overridden) {
+		res.Changes = append(res.Changes, Change{Step: StepRules, Param: d.Param, Action: ActionDropped, From: d.Class})
+	}
 	for _, d := range acts {
 		switch d.Do {
 		case Drop:
-			if keepsForwardedValue(ep, d, rp.Decisions, doc) || unknownSpelling(d.Param, rp.Decisions) {
+			if keepsForwardedValue(ep, d, decs, doc) || unknownSpelling(d.Param, decs) {
 				continue
 			}
 			removed := false
@@ -88,7 +96,7 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 			if d.Translation == TranslationLevelPrefix+d.Class {
 				continue // a level to itself: nothing to change or report
 			}
-			if to, ok := doc.translate(ep, d, rp.Decisions); ok {
+			if to, ok := doc.translate(ep, d, decs); ok {
 				res.Changes = append(res.Changes, Change{Step: StepRules, Param: d.Param, Action: ActionTranslated, From: d.Class, To: to})
 			} else {
 				res.Skipped = append(res.Skipped, d)
@@ -118,12 +126,77 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	return res, nil
 }
 
+// overriddenLevels resolves the levels an off in the request overrides
+// (Decision.OffWins). Where the off can be written once they are gone, it
+// returns the decisions without them, and them apart, to remove. Where it
+// cannot, or the body is to be left as it came (a value of class ?), it
+// returns every decision with the levels' own ones, by the row's rules.
+func overriddenLevels(body []byte, ep Endpoint, all []Decision) (decs, levels []Decision) {
+	var rest, ruled []Decision
+	unknown := false
+	for _, d := range all {
+		unknown = unknown || d.Class == ClassUnknown
+		if !d.OffWins {
+			rest, ruled = append(rest, d), append(ruled, d)
+			continue
+		}
+		levels = append(levels, d)
+		if d.ruled != nil {
+			ruled = append(ruled, *d.ruled)
+		}
+	}
+	if len(levels) == 0 {
+		return all, nil
+	}
+	if unknown {
+		return ruled, nil
+	}
+	if !offWritable(body, ep, rest, levels) {
+		return ruled, nil // Plan checked: a plan of another body
+	}
+	return rest, levels
+}
+
+// offWritable reports whether Apply can write one of the request's offs as the
+// row's own once levels are removed. rest are the other decisions.
+func offWritable(body []byte, ep Endpoint, rest, levels []Decision) bool {
+	doc, err := parseDoc(body)
+	if err != nil {
+		return false
+	}
+	removeLevels(ep, doc, levels)
+	for _, d := range rest {
+		if d.Do == Rewrite && offClass(d.Class) && (thinkingLevels[d.Param] || thinkingSwitches[d.Param]) {
+			if _, ok := doc.translate(ep, d, rest); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// removeLevels deletes levels from doc and returns those that were there.
+func removeLevels(ep Endpoint, doc *jsonDoc, levels []Decision) []Decision {
+	var gone []Decision
+	for _, d := range levels {
+		removed := false
+		for _, f := range BodyFields(ep, d.Param) {
+			removed = doc.del(f) || removed
+		}
+		if removed {
+			gone = append(gone, d)
+		}
+	}
+	return gone
+}
+
 // ApplyResult is what Apply did to a body.
 type ApplyResult struct {
 	// Body is the body to send: body itself when nothing changed.
 	Body []byte
 	// Changes are the drops (ActionDropped) and rewrites (ActionTranslated)
-	// made, Step StepRules, in the plan's order, then any value a
+	// made, Step StepRules: the levels an off overrides first, the rest in
+	// the plan's order, then any value a
 	// translation removed with it (thinking.budget_tokens when thinking
 	// enabled becomes adaptive). From is the value's class ("present" for a
 	// member a translation removed with it); To, for a
@@ -139,7 +212,8 @@ type ApplyResult struct {
 	// enable_thinking true, and thinking enabled as adaptive are),
 	// a target the request already sends with another value, an off the
 	// request contradicts elsewhere (as Plan classified the request's other
-	// values: a level or switch that is not off, thinking.type enabled,
+	// values: a level that is not off (only where Plan did not mark it
+	// OffWins), a switch that is not off, thinking.type enabled,
 	// adaptive or between_tools, or a value Plan cannot read on a thinking
 	// field or its container; a budget does not count), an on the request
 	// contradicts the same way (another value off, or one Plan cannot

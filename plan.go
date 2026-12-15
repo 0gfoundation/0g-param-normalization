@@ -61,6 +61,16 @@ type Decision struct {
 	// alone avoids the row. A gap in the rules' coverage, not a verdict on
 	// the row; a limits check (Status also unknown) does not set it.
 	NoRule bool
+	// OffWins: a level (Do Drop) the request sends beside a value that turns
+	// thinking off, which this row reads only once Apply writes it as the
+	// row's own off. Off wins: the level has nothing to set and is removed,
+	// whatever the row's rules say of it, so the row gets the request it would
+	// get with the off alone. Apply makes the drop only together with the off;
+	// where the body is left as it came, the level goes by the row's rules.
+	// Status is still what the rules say of the level (unknown when they say
+	// nothing): check OffWins before reading a Drop's reason from it.
+	OffWins bool
+	ruled   *Decision // OffWins: the decision by the row's rules alone
 }
 
 // RowPlan is one candidate row's plan for a request.
@@ -214,6 +224,11 @@ func isOutputCap(param string) bool {
 // value would reach the row as sent: a thinking-mode translation outside
 // messages, and thinking.type between_tools.
 //
+// Off wins over a level: where the row needs the request's off written as its
+// own switch, a level sent beside it is dropped, whatever the rules say of it
+// and under require_parameters too (Decision.OffWins), unless the request also
+// asks for thinking some other way.
+//
 // The output cap follows D10 across the candidates: rows whose cap is below
 // the request are avoided while another servable row fits it; when none fits,
 // every servable row gets TruncateTo (its own cap), so a caller tries the
@@ -326,6 +341,7 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 				toAdaptive = true
 			}
 		}
+		offWins(body, ep, decs)
 		for j, v := range cls.Values {
 			d := decs[j]
 			if toAdaptive && v.Param == "thinking.budget_tokens" && v.Class != ClassUnknown {
@@ -457,6 +473,51 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 		return res, ErrNoValidRows
 	}
 	return res, nil
+}
+
+// offWins marks the levels an off in the same request overrides on this row
+// (Decision.OffWins). Only where the row needs the off written another way:
+// left beside a level it would be sent as it came and lost, and the row would
+// think and bill for it. Not where anything else asks for thinking (a switch
+// on, a thinking mode) or cannot be read, nor where Apply could not write the
+// off: such a request goes as before.
+func offWins(body []byte, ep Endpoint, decs []Decision) {
+	off := false
+	for _, d := range decs {
+		switch {
+		case d.Class == ClassUnknown:
+			// Apply forwards a body holding any value it cannot read as
+			// sent (overriddenLevels): the level is not dropped there.
+			return
+		case !thinkingLevels[d.Param] && !thinkingSwitches[d.Param]:
+		case offClass(d.Class):
+			if d.Do == Avoid {
+				return // the row cannot turn thinking off this way: it is avoided for that
+			}
+			off = off || d.Do == Rewrite
+		}
+	}
+	if !off {
+		return
+	}
+	var rest, levels []Decision
+	for _, d := range decs {
+		if thinkingLevels[d.Param] && !offClass(d.Class) {
+			levels = append(levels, d)
+		} else {
+			rest = append(rest, d)
+		}
+	}
+	if len(levels) == 0 || !offWritable(body, ep, rest, levels) {
+		return // offWritable is false too where a switch asks for thinking
+	}
+	for i, d := range decs {
+		if thinkingLevels[d.Param] && !offClass(d.Class) {
+			decs[i].ruled = &d
+			decs[i].Do, decs[i].Translation, decs[i].NoRule, decs[i].OffWins = Drop, "", false, true
+			decs[i].Reason = "the request turns thinking off, so the level sets nothing"
+		}
+	}
 }
 
 // ErrNoValidRows is returned by Plan, with the plan, when every candidate

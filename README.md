@@ -166,7 +166,8 @@ The data is JSON (`rules/builtin.json` is compiled in):
   calls `NormalizeWithRules` (v0.4.0 or later); an older broker does not.
   While the router only plans broker rows (dry run counts) it may take such a
   version before that broker release; once it avoids broker rows by rule, it
-  takes a version that adds a translation only after that broker release. A Store that holds other rules
+  takes a version that adds a translation, or changes what `Plan` counts as
+  served on such a row (off wins over a level), only after that broker release. A Store that holds other rules
   starts from `EmptyRules()`, not from them. The router uses no Store: it
   adds the built-in rows to its supply-line bundle and calls `ParseRules` on
   the result, so its `Ruleset.Hash` is of that merged bundle, not of either
@@ -207,7 +208,8 @@ translated or dropped there, without changing the body:
   the object cannot be removed); a thinking-mode translation
   (`thinking:adaptive`) avoids the row off `/v1/messages`, and on it the
   request's `thinking.budget_tokens` is forwarded unjudged (it goes with the
-  switch; a budget of class `?` keeps its avoid).
+  switch; a budget of class `?` keeps its avoid); a level sent beside an off
+  the row needs written another way is dropped (off wins, see Apply).
 - The output cap follows D10 across the candidates: rows whose cap is below
   the request are avoided while another servable row fits; when none fits, each row
   gets `TruncateTo`, its own cap (refused instead under
@@ -247,7 +249,15 @@ D16) change bodies the same way:
   `between_tools` are not written this way; under `require_parameters`
   `Plan` avoids a row that would write a level as a bare on / off switch), and `thinking.type: enabled` as `adaptive` on
   `/v1/messages` (its `budget_tokens` goes with it, reported as dropped);
-- it leaves as sent: values no rule covers, avoided values (routing's
+- off wins over a level: where the row needs the request's off written as its
+  own switch, a level sent beside it (any spelling, whatever the rules say of
+  it, also under `require_parameters`) is dropped and reported
+  (`Decision.OffWins`), so the row gets what it would get with the off alone.
+  Not where the request also asks for thinking with a switch, where an off in
+  it is one the row cannot take, or where the off cannot be written; and
+  where every off is one the row reads as sent, the level is left to the
+  row's rules;
+- it leaves as sent: other values no rule covers, avoided values (routing's
   business), the output cap (`TruncateTo`, D10, not applied yet), and any
   translation it does not carry out or whose target the request already sends
   with another value, contradicts elsewhere, or cannot hold
