@@ -2236,7 +2236,7 @@ func TestBuiltinBrokerTranslationsApply(t *testing.T) {
 		{"0GM thinking disabled", ogm, `{"thinking":{"type":"disabled"}}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
 		{"SIA enable_thinking false stays (ignored)", sia, `{"enable_thinking":false}`, ""},
 		{"SIA thinking disabled", sia, `{"thinking":{"type":"disabled"}}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
-		{"0GM off with thinking asked for", ogm, `{"thinking":{"type":"disabled"},"reasoning_effort":"high"}`, ""},
+		{"0GM off beside a level: off wins", ogm, `{"thinking":{"type":"disabled"},"reasoning_effort":"high"}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
 		{"0GM off already written natively", ogm, `{"thinking":{"type":"disabled"},"chat_template_kwargs":{"enable_thinking":false}}`, `{"chat_template_kwargs":{"enable_thinking":false}}`},
 		{"0GM off against a native on", ogm, `{"thinking":{"type":"disabled"},"chat_template_kwargs":{"enable_thinking":true}}`, ""},
 	} {

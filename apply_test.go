@@ -3,6 +3,7 @@ package paramnorm
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -195,13 +196,114 @@ func TestApplyTargetAlreadyOffTakesTheWholeThinking(t *testing.T) {
 	}
 }
 
-func TestApplyConflictingTargetLeftAsSent(t *testing.T) {
-	const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:reasoning_effort"},"reasoning_effort":{"low":"supported"}}}`
-	body := `{"model":"m","enable_thinking":false,"reasoning_effort":"low"}`
-	r := planApply(t, row, EndpointChat, body, PlanOptions{})
-	unchanged(t, body, r)
-	if got := skippedStrings(r); !reflect.DeepEqual(got, []string{"enable_thinking:false"}) {
-		t.Errorf("skipped %v", got)
+// Off wins over a level where the row needs the off written another way: the
+// level goes and the row gets what it would get with the off alone.
+func TestApplyOffWinsOverLevel(t *testing.T) {
+	const params = `"reasoning_effort":{"low":"supported","medium":"rejected","minimal":"translate:level:low","none":"supported"},` +
+		`"enable_thinking":{"false":"translate:reasoning_effort","true":"supported"},` +
+		`"chat_template_kwargs.enable_thinking":{"false":"rejected"},` +
+		`"chat_template_kwargs.thinking":{"false":"supported"},` +
+		`"thinking.type":{"disabled":"translate:reasoning_effort","enabled":"supported"}`
+	const row = `{"identity":"a","model":"m","params":{` + params + `}}`
+	const none = `{"model":"m","reasoning_effort":"none"}`
+	for _, c := range []struct {
+		name, body, want string
+		servable         bool
+		changes, skipped []string
+	}{
+		{"a level the row takes, in the off's own target", `{"model":"m","enable_thinking":false,"reasoning_effort":"low"}`, none, true,
+			[]string{"reasoning_effort", "enable_thinking:false->reasoning_effort:off"}, nil},
+		{"a level the row refuses: served all the same", `{"model":"m","thinking":{"type":"disabled"},"reasoning_effort":"medium"}`, none, true,
+			[]string{"reasoning_effort", "thinking.type:disabled->reasoning_effort:off"}, nil},
+		{"a level to be translated", `{"model":"m","enable_thinking":false,"reasoning_effort":"minimal"}`, none, true,
+			[]string{"reasoning_effort", "enable_thinking:false->reasoning_effort:off"}, nil},
+		{"two level spellings", `{"model":"m","enable_thinking":false,"reasoning_effort":"low","reasoning":{"effort":"high"}}`, none, true,
+			[]string{"reasoning.effort", "reasoning_effort", "enable_thinking:false->reasoning_effort:off"}, nil},
+		{"a level beside another chat_template_kwargs member", `{"model":"m","enable_thinking":false,"chat_template_kwargs":{"reasoning_effort":"low","x":1}}`,
+			`{"model":"m","chat_template_kwargs":{"x":1},"reasoning_effort":"none"}`, true,
+			[]string{"chat_template_kwargs.reasoning_effort", "enable_thinking:false->reasoning_effort:off"}, nil},
+		{"an off the row reads as sent: the level is the row's business", `{"model":"m","chat_template_kwargs":{"thinking":false},"reasoning_effort":"low"}`, "", true, nil, nil},
+		{"two offs, one translated and one read as sent", `{"model":"m","enable_thinking":false,"chat_template_kwargs":{"thinking":false},"reasoning_effort":"low"}`,
+			`{"model":"m","chat_template_kwargs":{"thinking":false},"reasoning_effort":"none"}`, true,
+			[]string{"reasoning_effort", "enable_thinking:false->reasoning_effort:off"}, nil},
+		{"an off the row refuses", `{"model":"m","chat_template_kwargs":{"enable_thinking":false},"reasoning_effort":"low"}`, "", false, nil, nil},
+		{"one off translated, another refused", `{"model":"m","enable_thinking":false,"chat_template_kwargs":{"enable_thinking":false},"reasoning_effort":"low"}`, "", false,
+			nil, []string{"enable_thinking:false"}},
+		{"thinking asked for by a switch too", `{"model":"m","enable_thinking":false,"thinking":{"type":"enabled"},"reasoning_effort":"low"}`, "", true,
+			nil, []string{"enable_thinking:false"}},
+		{"a thinking value not read", `{"model":"m","enable_thinking":false,"chat_template_kwargs":{"thinking":"no"},"reasoning_effort":"low"}`, "", false,
+			nil, []string{"enable_thinking:false"}},
+		{"another value not read: the body stays, the level's own rewrite is reported", `{"model":"m","enable_thinking":false,"reasoning_effort":"minimal","Temperature":1}`, "", false,
+			nil, []string{"enable_thinking:false", "reasoning_effort:minimal"}},
+		{"another value not read beside a refused level: no off wins, the row is avoided", `{"model":"m","enable_thinking":false,"reasoning_effort":"medium","Temperature":1}`, "", false,
+			nil, []string{"enable_thinking:false"}},
+		{"a level alone", `{"model":"m","reasoning_effort":"low"}`, "", true, nil, nil},
+	} {
+		for _, req := range []bool{false, true} {
+			opts := PlanOptions{RequireParameters: req}
+			p, _ := Plan(mustParse(t, bundle(1, "", row)), []byte(c.body), EndpointChat, []RowKey{applyKey}, opts)
+			r := planApply(t, row, EndpointChat, c.body, opts)
+			for _, d := range p.Rows[0].Decisions {
+				if d.OffWins && (d.Do != Drop || d.Translation != "" || d.NoRule) {
+					t.Errorf("%s: %+v", c.name, d)
+				}
+				// Plan says the level is dropped only where Apply drops it.
+				if d.OffWins && c.want == "" {
+					t.Errorf("%s (require %v): OffWins on a body Apply leaves as sent: %+v", c.name, req, d)
+				}
+			}
+			want := c.want
+			if want == "" {
+				want = c.body
+			}
+			if string(r.Body) != want || fmt.Sprint(changeStrings(r)) != fmt.Sprint(c.changes) {
+				t.Errorf("%s (require %v): body %s changes %v", c.name, req, r.Body, changeStrings(r))
+			}
+			if !req && fmt.Sprint(skippedStrings(r)) != fmt.Sprint(c.skipped) {
+				t.Errorf("%s: skipped %v", c.name, skippedStrings(r))
+			}
+			if c.want != "" || !req {
+				if p.Rows[0].Servable != c.servable {
+					t.Errorf("%s (require %v): servable %v", c.name, req, p.Rows[0].Servable)
+				}
+			}
+		}
+	}
+}
+
+// The off may itself be a level spelling: it is kept, the other spelling goes.
+func TestApplyOffWinsWhereTheOffIsALevel(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"reasoning_effort":{"none":"translate:enable_thinking"},"enable_thinking":{"false":"supported"},"thinking.type":{"disabled":"supported"}}}`
+	r := planApply(t, row, EndpointChat, `{"model":"m","reasoning_effort":"none","reasoning":{"effort":"high"}}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","enable_thinking":false}` ||
+		!reflect.DeepEqual(changeStrings(r), []string{"reasoning.effort", "reasoning_effort:none->enable_thinking:off"}) {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+	// an off read as sent, after the translated one, changes nothing
+	r = planApply(t, row, EndpointChat, `{"model":"m","reasoning_effort":"none","reasoning":{"effort":"high"},"thinking":{"type":"disabled"}}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","thinking":{"type":"disabled"},"enable_thinking":false}` {
+		t.Errorf("%s %v", r.Body, changeStrings(r))
+	}
+}
+
+// Where the off cannot be written (its target is an object that says something
+// else), nothing overrides the level: it goes by the row's rules, and a row
+// that refuses it stays avoided.
+func TestApplyOffWinsOnlyWithTheOffWritten(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:thinking"},"reasoning_effort":{"minimal":"translate:level:high"},"thinking.type":{"disabled":"supported"}}}`
+	r := planApply(t, row, EndpointChat, `{"model":"m","enable_thinking":false,"thinking":{"budget_tokens":2048},"reasoning_effort":"minimal"}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","enable_thinking":false,"thinking":{"budget_tokens":2048},"reasoning_effort":"high"}` ||
+		!reflect.DeepEqual(changeStrings(r), []string{"reasoning_effort:minimal->high"}) || !reflect.DeepEqual(skippedStrings(r), []string{"enable_thinking:false"}) {
+		t.Errorf("%s %v %v", r.Body, changeStrings(r), skippedStrings(r))
+	}
+	const refuses = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:thinking"},"reasoning_effort":{"minimal":"rejected"}}}`
+	for _, th := range []string{`{}`, `{"type":null}`} {
+		body := `{"model":"m","enable_thinking":false,"thinking":` + th + `,"reasoning_effort":"minimal"}`
+		p, _ := Plan(mustParse(t, bundle(1, "", refuses)), []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{})
+		if p.Rows[0].Servable {
+			t.Errorf("%s: servable, though the off cannot be written", body)
+		}
+		unchanged(t, body, planApply(t, refuses, EndpointChat, body, PlanOptions{}))
 	}
 }
 
@@ -213,11 +315,7 @@ func TestApplyBothEffortSpellingsOnChatNotTranslated(t *testing.T) {
 func TestApplyOffContradictedElsewhereLeftAsSent(t *testing.T) {
 	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"disabled":"translate:enable_thinking"},"reasoning_effort":{"high":"supported","none":"supported"},"enable_thinking":{"true":"supported","false":"supported"}}}`
 	for _, body := range []string{
-		`{"model":"m","thinking":{"type":"disabled"},"reasoning_effort":"high"}`,
-		`{"model":"m","thinking":{"type":"disabled"},"reasoning":{"effort":"low"}}`,
 		`{"model":"m","thinking":{"type":"disabled"},"chat_template_kwargs":{"enable_thinking":true}}`,
-		`{"model":"m","thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`,
-		`{"model":"m","thinking":{"type":"disabled"},"chat_template_kwargs":{"reasoning_effort":"high"}}`,
 	} {
 		r := planApply(t, row, EndpointChat, body, PlanOptions{})
 		unchanged(t, body, r)
@@ -1074,8 +1172,8 @@ func TestApplyThinkingOnAsEnableThinking(t *testing.T) {
 			`{"model":"m","messages":[],"enable_thinking":true}`, []string{"reasoning_effort:low->enable_thinking:on"}, 0},
 		{"target sent false: the caller's conflict stays theirs", `{"model":"m","messages":[],"reasoning_effort":"low","enable_thinking":false}`,
 			``, nil, 1},
-		{"another value turns thinking off", `{"model":"m","messages":[],"reasoning_effort":"high","thinking":{"type":"disabled"}}`,
-			``, nil, 2},
+		{"another value turns thinking off: off wins", `{"model":"m","messages":[],"reasoning_effort":"high","thinking":{"type":"disabled"}}`,
+			`{"model":"m","messages":[],"enable_thinking":false}`, []string{"reasoning_effort", "thinking.type:disabled->enable_thinking:off"}, 0},
 		{"adaptive is a mode of its own, not a bare on", `{"model":"m","messages":[],"thinking":{"type":"adaptive"}}`,
 			``, nil, 1},
 		{"a level and enabled together: both on, one switch", `{"model":"m","messages":[],"reasoning_effort":"high","thinking":{"type":"enabled"}}`,
@@ -1151,5 +1249,22 @@ func TestPlanThinkingOnAsEnableThinking(t *testing.T) {
 	off := `{"model":"m","messages":[],"thinking":{"type":"enabled"},"reasoning_effort":"none"}`
 	if r, _ := Apply([]byte(off), EndpointChat, plan(EndpointChat, off, PlanOptions{})); string(r.Body) != off || len(r.Skipped) != 2 {
 		t.Errorf("on beside an off level: body %s skipped %v", r.Body, skippedStrings(r))
+	}
+}
+
+// A level, or a thinking container, Plan cannot read: nothing is overridden,
+// and the row stays avoided for each value it would be avoided for.
+func TestPlanOffWinsNotBesideUnreadThinking(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"enable_thinking":{"false":"translate:reasoning_effort"},"reasoning_effort":{"medium":"rejected","none":"supported"}}}`
+	for _, body := range []string{
+		`{"model":"m","enable_thinking":false,"reasoning_effort":"HIGH"}`,
+		`{"model":"m","enable_thinking":false,"reasoning_effort":"medium","chat_template_kwargs":"x"}`,
+	} {
+		p, _ := Plan(mustParse(t, bundle(1, "", row)), []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{})
+		for _, d := range p.Rows[0].Decisions {
+			if d.OffWins || (d.Param == "reasoning_effort" && d.Do != Avoid) {
+				t.Errorf("%s: %+v", body, d)
+			}
+		}
 	}
 }
