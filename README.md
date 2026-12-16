@@ -314,9 +314,11 @@ request's surface (chat for
 1. the body is planned on that row alone and `Apply` makes the row's drops
    and translations; nothing is refused (a single row's `RejectError` is not
    an error here: the value goes as sent);
-2. the output cap is the rules' `max_tokens` limit for the row on that
-   surface, clamped and injected as `Normalize` does with the `Row`'s;
-   `Row.MaxCompletionTokens` is used only when the rules give none;
+2. the output cap is the smaller of the rules' `max_tokens` limit for the
+   row on that surface and `Row.MaxCompletionTokens` (where only one is
+   given, that one), clamped and injected as `Normalize` does with the
+   `Row`'s: the caller can lower the rules' cap, not raise it;
+   `CapFromRules` is false when the `Row`'s is the lower;
 3. on a `Row` that writes a graded level (`ReasoningEffortLevels`), for a
    level the rules have a verdict on, the levels are the ones the rules say
    the row supports, so the rules' level reaches the engine as it is; a
@@ -330,10 +332,10 @@ request's surface (chat for
    profile).
 
 Otherwise it is `Normalize` from the `Row` alone. A body over `MaxRulesBody`
-(1 MiB) is not planned (`RulesTooLarge`; the rules' cap and levels still hold). An
+(1 MiB) is not planned (`RulesTooLarge`; the cap and the rules' levels still hold). An
 error or a panic in the rules part never fails the request: the body goes to
-`Normalize` as it came (`RulesFailed`), with the rules' cap still in force
-(the `Row`'s only if finding the row's rules, or reading their cap, is what
+`Normalize` as it came (`RulesFailed`), with the same cap still in force
+(the `Row`'s alone only if finding the row's rules, or reading their cap, is what
 failed). With
 `Options.Rules` set to `DryRun` the rules part is reported
 (`RulesDryRun`, its `RuleChanges` are what it would have done) and the request

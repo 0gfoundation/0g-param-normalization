@@ -30,8 +30,8 @@ type Options struct {
 	// enforceMaxCompletionTokens).
 	CapOutput Mode
 	// Rules carries out a row's rules (NormalizeWithRules only; Normalize
-	// ignores it): their drops and translations, their output cap in place
-	// of Row.MaxCompletionTokens, and their supported reasoning levels in
+	// ignores it): their drops and translations, their output cap where
+	// Row.MaxCompletionTokens is not lower, and their supported reasoning levels in
 	// place of Row.ReasoningEffortLevels (LevelsFromRules). DryRun plans and reports
 	// (RulesResult.RuleChanges, RuleSkipped) but leaves the body as it came
 	// and the cap the Row's.

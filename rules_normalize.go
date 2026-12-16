@@ -58,8 +58,9 @@ type RulesResult struct {
 	// sent (ApplyResult.Skipped).
 	RuleSkipped []Decision
 	// CapFromRules is true when the output cap Normalize used (CapOutput) is
-	// the rules' max_tokens limit for the row on this surface, not
-	// Row.MaxCompletionTokens.
+	// the rules' max_tokens limit for the row on this surface: the Row has no
+	// cap, or one not below the rules'. False when Row.MaxCompletionTokens is
+	// lower and so is the cap used.
 	CapFromRules bool
 	// RulesErr is the error behind RulesFailed, when it was an error. Its
 	// text comes from the library (a JSON syntax error may quote a byte of
@@ -94,9 +95,11 @@ type RulesResult struct {
 //     drops and translations are carried out (Apply). Nothing is refused: a
 //     value the row cannot serve (Plan's RejectError for a single row) is
 //     sent as it came; routing around it is not the row's own business;
-//  2. the output cap (Options.CapOutput) is the rules' max_tokens limit for
-//     the row on this surface, when they give one; Row.MaxCompletionTokens is
-//     not read. Without such a limit the Row's is used. Either is clamped and
+//  2. the output cap (Options.CapOutput) is the smaller of the rules'
+//     max_tokens limit for the row on this surface and
+//     Row.MaxCompletionTokens: the rules say the most the row takes, and the
+//     caller can lower it (to protect its engine) but not raise it. Where
+//     only one of the two is given, that one. It is clamped and
 //     injected as Normalize does with the Row's: under max_completion_tokens
 //     when the Row declares only that spelling, else max_tokens;
 //  3. Normalize runs on the result, with the Row for everything else: the
@@ -125,8 +128,9 @@ type RulesResult struct {
 //
 // The rules part never fails the request: an error or a panic in it leaves
 // the body as it came (RulesFailed), and Normalize still runs (the output
-// cap protects the engine and is never skipped): with the rules' cap, which
-// is read first, and the Row's levels (with the Row's cap only if finding
+// cap protects the engine and is never skipped): with the same cap (the
+// rules' limit is read first) and the Row's levels (with the Row's cap alone
+// only if finding
 // the row's rules, or reading their cap, is what panicked). An error
 // from Normalize is returned as Normalize returns it (its Result then holds
 // the body Normalize was given, the rules' changes already made).
@@ -165,7 +169,7 @@ func NormalizeWithRules(req Request, rules *Ruleset, key RowKey, row *Row, opts 
 			if row != nil {
 				r = *row
 			}
-			if max > 0 && opts.CapOutput != Off {
+			if max > 0 && opts.CapOutput != Off && (r.MaxCompletionTokens <= 0 || r.MaxCompletionTokens >= max) {
 				r.MaxCompletionTokens = max
 				res.CapFromRules = true
 			}
@@ -244,10 +248,10 @@ var (
 
 // planAndApply is NormalizeWithRules's rules part. It returns the body to
 // hand to Normalize and the rules' output cap for the row (0 for none). A
-// panic leaves body as it came, with the rules' cap if it was read.
+// panic leaves body as it came, with the rules' limit if it was read.
 func planAndApply(res *RulesResult, rules *Ruleset, body []byte, ep Endpoint, key RowKey) (out []byte, max int) {
-	// The cap is read first and kept through a later panic: on a row the
-	// rules name it is the only cap (K26), and the engine needs one.
+	// The limit is read first and kept through a later panic: the Row may have
+	// no cap, or a higher one, and the engine needs the lower.
 	capped := 0
 	defer func() {
 		if r := recover(); r != nil {
