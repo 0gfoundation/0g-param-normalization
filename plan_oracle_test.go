@@ -76,7 +76,7 @@ func oGenRow(r *rand.Rand, id string) string {
 		return l
 	}
 	bt := map[string]any{}
-	if s := oPick(r, "", "supported", "translate:reasoning_effort", "translate:output_config.effort", "rejected"); s != "" {
+	if s := oPick(r, "", "supported", "translate:reasoning_effort", "translate:output_config.effort", "translate:thinking_budget", "rejected"); s != "" {
 		bt["present"] = s
 	}
 	if l := lim(); len(l) > 0 {

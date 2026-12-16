@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -75,6 +76,9 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	if err != nil {
 		return res, err
 	}
+	// The thinking object's dropped members, then its budget, then the rest:
+	// a switch takes the object away, and only once nothing else is in it.
+	sort.SliceStable(acts, func(i, j int) bool { return applyOrder(acts[i]) < applyOrder(acts[j]) })
 	// First, so that the off finds its field free.
 	for _, d := range removeLevels(ep, doc, overridden) {
 		res.Changes = append(res.Changes, Change{Step: StepRules, Param: d.Param, Action: ActionDropped, From: d.Class})
@@ -82,14 +86,7 @@ func Apply(body []byte, ep Endpoint, rp RowPlan) (ApplyResult, error) {
 	for _, d := range acts {
 		switch d.Do {
 		case Drop:
-			if keepsForwardedValue(ep, d, decs, doc) || unknownSpelling(d.Param, decs) {
-				continue
-			}
-			removed := false
-			for _, f := range BodyFields(ep, d.Param) {
-				removed = doc.del(f) || removed
-			}
-			if removed {
+			if doc.drop(ep, d, decs) {
 				res.Changes = append(res.Changes, Change{Step: StepRules, Param: d.Param, Action: ActionDropped, From: d.Class})
 			}
 		case Rewrite:
@@ -165,6 +162,11 @@ func offWritable(body []byte, ep Endpoint, rest, levels []Decision) bool {
 		return false
 	}
 	removeLevels(ep, doc, levels)
+	for _, d := range rest { // as Apply does: they leave the object an off may be written in
+		if applyOrder(d) == dropsFirst {
+			doc.drop(ep, d, rest)
+		}
+	}
 	for _, d := range rest {
 		if d.Do == Rewrite && offClass(d.Class) && (thinkingLevels[d.Param] || thinkingSwitches[d.Param]) {
 			if _, ok := doc.translate(ep, d, rest); ok {
@@ -173,6 +175,19 @@ func offWritable(body []byte, ep Endpoint, rest, levels []Decision) bool {
 		}
 	}
 	return false
+}
+
+// drop removes the value d (Do Drop) names and reports whether it did. all are
+// the plan's decisions: a value another decision keeps stays.
+func (doc *jsonDoc) drop(ep Endpoint, d Decision, all []Decision) bool {
+	if keepsForwardedValue(ep, d, all, doc) || unknownSpelling(d.Param, all) {
+		return false
+	}
+	removed := false
+	for _, f := range BodyFields(ep, d.Param) {
+		removed = doc.del(f) || removed
+	}
+	return removed
 }
 
 // removeLevels deletes levels from doc and returns those that were there.
@@ -196,12 +211,15 @@ type ApplyResult struct {
 	Body []byte
 	// Changes are the drops (ActionDropped) and rewrites (ActionTranslated)
 	// made, Step StepRules: the levels an off overrides first, the rest in
-	// the plan's order, then any value a
+	// the plan's order, except that dropped thinking.* members come first and
+	// a budget written as thinking_budget next, then any value a
 	// translation removed with it (thinking.budget_tokens when thinking
 	// enabled becomes adaptive). From is the value's class ("present" for a
 	// member a translation removed with it); To, for a
 	// rewrite, is what it became: a level ("high"), a switch written off
-	// or on ("enable_thinking:off", "enable_thinking:on"), or a mode ("adaptive"). Report them to the
+	// or on ("enable_thinking:off", "enable_thinking:on"), a mode
+	// ("adaptive"), or the budget's other name
+	// ("thinking_budget"). Report them to the
 	// client (D15).
 	Changes []Change
 	// Skipped are Rewrite decisions not applied, their values sent as they
@@ -209,7 +227,8 @@ type ApplyResult struct {
 	// then not touched at all, drops included); otherwise a translation
 	// Apply does not carry out (only levels, a thinking
 	// switch written as another off, thinking asked for written as
-	// enable_thinking true, and thinking enabled as adaptive are),
+	// enable_thinking true, thinking enabled as adaptive, and
+	// thinking.budget_tokens as thinking_budget are),
 	// a target the request already sends with another value, an off the
 	// request contradicts elsewhere (as Plan classified the request's other
 	// values: a level that is not off (only where Plan did not mark it
@@ -218,7 +237,12 @@ type ApplyResult struct {
 	// field or its container; a budget does not count), an on the request
 	// contradicts the same way (another value off, or one Plan cannot
 	// read), thinking enabled sent with other members in the thinking
-	// object (a budget, a display mode), a level to be written as another
+	// object (a display mode, a budget not written as thinking_budget), a
+	// budget whose switch is left so, or beside an off or a thinking.type the
+	// row does not take, or that is outside the
+	// row's limits, or sent where the plan avoids the row for its output cap
+	// (no room above the budget, or a cap sent outside the row's limits; its
+	// switch is left too), a level to be written as another
 	// level sent in
 	// more than one spelling (reasoning_effort, reasoning.effort,
 	// chat_template_kwargs.reasoning_effort, output_config.effort), or a
@@ -277,7 +301,8 @@ func offClass(class string) bool {
 // applies only translations whose result is certain: a level to another
 // level, thinking off written as another switch (D9: off only ever becomes
 // another off), thinking asked for written as enable_thinking true (on only
-// ever becomes another on), and thinking enabled as adaptive on messages.
+// ever becomes another on), thinking enabled as adaptive on messages, and a
+// budget under the row's own name.
 // Anything else is left as sent (false). A target the request already sends
 // is not overwritten: if it already says the same, the source is just
 // removed; if it says something else, nothing changes (the caller's
@@ -302,6 +327,9 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, 
 	}
 	if strings.HasPrefix(t, TranslationThinkingModePrefix) {
 		return doc.translateThinkingMode(ep, d, strings.TrimPrefix(t, TranslationThinkingModePrefix))
+	}
+	if respellsBudget(d) {
+		return doc.translateBudget(src, d, all)
 	}
 	if !offClass(d.Class) {
 		return doc.translateThinkingOn(src, d, all)
@@ -352,6 +380,84 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, 
 	return to, true
 }
 
+const dropsFirst = 0
+
+// applyOrder is when Apply carries d out (see there).
+func applyOrder(d Decision) int {
+	switch {
+	case d.Do == Drop && strings.HasPrefix(d.Param, "thinking."):
+		return dropsFirst
+	case respellsBudget(d):
+		return 1
+	}
+	return 2
+}
+
+// respellsBudget reports whether d writes Anthropic's thinking budget as
+// Aliyun's (thinking.budget_tokens as thinking_budget): the same number under
+// the row's own name.
+func respellsBudget(d Decision) bool {
+	return d.Do == Rewrite && d.Param == "thinking.budget_tokens" && d.Translation == "thinking_budget"
+}
+
+// translateBudget moves thinking.budget_tokens to thinking_budget. It goes
+// with the switch beside it or not at all: where the row cannot take the
+// thinking.type sent, or needs it written as enable_thinking and that cannot
+// be done (see translateThinkingOn), both stay as they came. Also left as sent: a request
+// that turns thinking off or holds a thinking value Plan could not read, and
+// a thinking_budget sent with another value.
+//
+// Only the rules' output cap is seen here: a lower Row.MaxCompletionTokens
+// (NormalizeWithRules) is not, so settle that before a broker rule asks for
+// this translation.
+//
+// Rules should ask for it on chat only (nothing checks it): on /v1/messages an upstream that takes
+// thinking.type enabled wants budget_tokens beside it.
+func (doc *jsonDoc) translateBudget(src string, d Decision, all []Decision) (string, bool) {
+	const target = "thinking_budget"
+	if asksForNoThinking(d, all) {
+		return "", false
+	}
+	for _, o := range all {
+		if o.Do == Avoid && (o.Param == src || slices.Contains(outputCapParams, o.Param)) {
+			// outside the row's limits (upstream may refuse it under its own
+			// name), or the row's output cap does not fit the request: Plan
+			// names the budget or the cap sent, and upstream may refuse a
+			// budget with no room below the cap
+			return "", false
+		}
+		if o.Param != "thinking.type" || o.Do == Forward {
+			continue
+		}
+		if o.Do != Rewrite || !doc.canTurnOn("thinking.type", o, all, src) {
+			return "", false
+		}
+	}
+	if !doc.rename(src, target) {
+		return "", false
+	}
+	if !doc.hasOtherMembers("thinking") {
+		doc.del("thinking") // nothing but null members left
+	}
+	return target, true
+}
+
+// rename moves the value at src to target as it is. False, with nothing
+// changed, when the request sends target with another value (the caller's
+// conflict stays theirs) or target cannot be written.
+func (doc *jsonDoc) rename(src, target string) bool {
+	v, _ := doc.get(src)
+	if doc.has(target) {
+		if t, _ := doc.get(target); !bytes.Equal(bytes.TrimSpace(t), bytes.TrimSpace(v)) {
+			return false
+		}
+	} else if !doc.set(target, v) {
+		return false
+	}
+	doc.del(src)
+	return true
+}
+
 // translateThinkingOn writes a value that asks for thinking as the row's own
 // on switch (on stays on, as off stays off): a level on a row whose upstream
 // has only on / off, or thinking enabled on a row that reads enable_thinking.
@@ -359,23 +465,17 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, 
 // as sent. Also left as sent: a class that is not a plain on (adaptive,
 // between_tools); a request that also turns thinking off or sends a thinking
 // value Plan could not read; enable_thinking sent as anything but true; and a
-// thinking object that carries anything besides its type (a budget, a display
-// mode): removing the object would take those with it, and Plan judged them
-// as sent, so the object goes as it came and the row's rules for its members
-// stand.
+// thinking object that carries anything besides its type (a display mode, a
+// budget the row's rules do not write as thinking_budget: see
+// translateBudget): removing the object would take those with it, and Plan
+// judged them as sent, so the object goes as it came and the row's rules for
+// its members stand.
 func (doc *jsonDoc) translateThinkingOn(src string, d Decision, all []Decision) (string, bool) {
-	if d.Translation != "enable_thinking" || !onClass(d) || asksForNoThinking(d, all) {
-		return "", false
-	}
-	if strings.HasPrefix(src, "thinking.") && doc.hasOtherMembers("thinking", src) {
+	if !doc.canTurnOn(src, d, all) {
 		return "", false
 	}
 	const target = "enable_thinking"
 	if doc.has(target) {
-		v, _ := doc.get(target)
-		if string(bytes.TrimSpace(v)) != "true" {
-			return "", false // conflicting or unreadable: left as sent
-		}
 		doc.removeSource(src)
 		return target + ":on", true
 	}
@@ -384,6 +484,22 @@ func (doc *jsonDoc) translateThinkingOn(src string, d Decision, all []Decision) 
 	}
 	doc.removeSource(src)
 	return target + ":on", true
+}
+
+// canTurnOn reports whether translateThinkingOn can write d, the value at src.
+// moved are members of the thinking object that leave it first.
+func (doc *jsonDoc) canTurnOn(src string, d Decision, all []Decision, moved ...string) bool {
+	if d.Translation != "enable_thinking" || !onClass(d) || asksForNoThinking(d, all) {
+		return false
+	}
+	if strings.HasPrefix(src, "thinking.") && doc.hasOtherMembers("thinking", append(moved, src)...) {
+		return false
+	}
+	if doc.has("enable_thinking") {
+		v, _ := doc.get("enable_thinking")
+		return string(bytes.TrimSpace(v)) == "true" // else conflicting or unreadable: left as sent
+	}
+	return true
 }
 
 // onClass reports whether d asks for thinking with a class whose meaning is
@@ -533,11 +649,11 @@ func (doc *jsonDoc) removeSource(src string) {
 	doc.del(src)
 }
 
-// hasOtherMembers reports whether container holds a member other than src
-// that is not null.
-func (doc *jsonDoc) hasOtherMembers(container, src string) bool {
+// hasOtherMembers reports whether container holds a member besides those
+// named that is not null.
+func (doc *jsonDoc) hasOtherMembers(container string, named ...string) bool {
 	for k, v := range doc.open(container, false) {
-		if container+"."+k != src && string(bytes.TrimSpace(v)) != "null" {
+		if !slices.Contains(named, container+"."+k) && string(bytes.TrimSpace(v)) != "null" {
 			return true
 		}
 	}

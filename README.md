@@ -251,11 +251,17 @@ D16) change bodies the same way:
   asked for written as `enable_thinking: true` (a level other than `none`, a
   switch `true`, or `thinking.type: enabled`, on a row whose upstream has
   only that switch; on only becomes on; a `thinking` object that carries
-  anything besides its `type`, such as `budget_tokens` or `display`, is
+  anything besides its `type`, such as `display` or a `budget_tokens` the
+  row's rules do not write as `thinking_budget`, is
   left as sent, since those would go with it; `adaptive` and
   `between_tools` are not written this way; under `require_parameters`
-  `Plan` avoids a row that would write a level as a bare on / off switch), and `thinking.type: enabled` as `adaptive` on
-  `/v1/messages` (its `budget_tokens` goes with it, reported as dropped);
+  `Plan` avoids a row that would write a level as a bare on / off switch); `thinking.type: enabled` as `adaptive` on
+  `/v1/messages` (its `budget_tokens` goes with it, reported as dropped); and
+  `thinking.budget_tokens` as `thinking_budget`, the same number (together
+  with the switch beside it, or both stay as sent; a budget outside the
+  limits the rules give, or on a row the plan avoids for its output cap, is not
+  moved. Write this rule on `chat` entries only: nothing here checks it, and a
+  `/v1/messages` upstream that takes `enabled` wants `budget_tokens` beside it);
 - off wins over a level: where the row needs the request's off written as its
   own switch, a level sent beside it (any spelling, whatever the rules say of
   it, also under `require_parameters`) is dropped and reported
@@ -284,7 +290,7 @@ D16) change bodies the same way:
   `Plan` avoids a row whose rule asks for it.
 - `Plan` counts a row with a `Rewrite` decision as able to serve the value;
   `Apply` carries out only the translations above. Any other translation a
-  rule names (budget and level respellings, cap respellings) is not done:
+  rule names (other budget and level respellings, cap respellings) is not done:
   the value goes as sent and is listed in `Skipped`. The exception is
   `thinking.type: between_tools` to `thinking` (which rule data uses today):
   `Plan` avoids a row whose rule asks for it, since the value would reach a
