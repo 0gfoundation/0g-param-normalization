@@ -24,17 +24,18 @@ var (
 
 // Config rows as the broker maps them (ModelInfo): glm's template takes
 // low / high / max under chat_template_kwargs; 0GM is an on / off switch.
-// The caps are deliberately not the rules' so that a test can tell them apart.
+// The caps are deliberately not the rules' so that a test can tell them apart,
+// and above them: a lower one is the cap used (TestNormalizeWithRulesCapIsTheSmaller).
 func nwrGLMRow() *Row {
 	return &Row{
 		SupportedParameters:   []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"},
 		ReasoningEffortLevels: []string{"low", "high", "max"},
-		MaxCompletionTokens:   1000,
+		MaxCompletionTokens:   50000,
 	}
 }
 
 func nwrOnOffRow() *Row {
-	return &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, MaxCompletionTokens: 1000}
+	return &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, MaxCompletionTokens: 50000}
 }
 
 func builtinForTest(t *testing.T) *Ruleset {
@@ -85,7 +86,7 @@ func TestNormalizeWithRulesBrokerRows(t *testing.T) {
 			`{"reasoning_effort":"minimal","thinking":{"type":"disabled"},"max_tokens":10}`,
 			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 2},
 		{"glm minimal on a config with no switch: the rules' level as written", nwrGLM,
-			&Row{SupportedParameters: []string{"reasoning_effort", "max_tokens"}, MaxCompletionTokens: 1000}, APIFormatOpenAI,
+			&Row{SupportedParameters: []string{"reasoning_effort", "max_tokens"}, MaxCompletionTokens: 50000}, APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":10}`,
 			`{"reasoning_effort":"low","max_tokens":10}`, RulesPlanned, true, 1},
 		{"glm minimal on an on/off config beside thinking enabled: on", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
@@ -101,7 +102,7 @@ func TestNormalizeWithRulesBrokerRows(t *testing.T) {
 			`{"reasoning_effort":"minimal","seed":12345678901234567890123,"max_tokens":10}`,
 			`{"seed":12345678901234567890123,"max_tokens":10,"chat_template_kwargs":{"enable_thinking":false}}`, RulesPlanned, true, 0},
 		{"glm minimal on an enable_thinking config with levels (it cannot write them): off", nwrGLM,
-			&Row{SupportedParameters: []string{"reasoning_effort", "enable_thinking", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 1000}, APIFormatOpenAI,
+			&Row{SupportedParameters: []string{"reasoning_effort", "enable_thinking", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 50000}, APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":10}`,
 			`{"max_tokens":10,"enable_thinking":false}`, RulesPlanned, true, 0},
 		{"glm medium on an on/off config thinks", nwrGLM, nwrOnOffRow(), APIFormatOpenAI,
@@ -137,33 +138,33 @@ func TestNormalizeWithRulesBrokerRows(t *testing.T) {
 		{"0GM low thinks (an on/off row)", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
 			`{"reasoning_effort":"low","max_tokens":10}`,
 			`{"max_tokens":10,"chat_template_kwargs":{"enable_thinking":true}}`, RulesPlanned, true, 0},
-		// The output cap is the rules' for the surface, not the Row's.
+		// The output cap is the rules' for the surface where the Row's is above it.
 		{"0GM cap from the rules", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
 			`{"max_tokens":100000}`, `{"max_tokens":32768}`, RulesPlanned, true, 0},
 		{"SIA cap from the rules", nwrSIA, nwrOnOffRow(), APIFormatOpenAI,
 			`{"max_tokens":100000}`, `{"max_tokens":8192}`, RulesPlanned, true, 0},
 		{"rules cap injected when none is sent", nwrSIA, nwrOnOffRow(), APIFormatOpenAI,
 			`{}`, `{"max_tokens":8192}`, RulesPlanned, true, 0},
-		{"rules cap above the Row's is not lowered to it", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
+		{"under the rules cap: as sent", nwrOGM, nwrOnOffRow(), APIFormatOpenAI,
 			`{"max_tokens":5000}`, `{"max_tokens":5000}`, RulesPlanned, true, 0},
 		{"0GM on messages: the messages row's cap", nwrOGM, nwrOnOffRow(), APIFormatAnthropic,
 			`{"max_tokens":100000}`, `{"max_tokens":32768}`, RulesPlanned, true, 0},
 		// OCR has no messages row: its chat cap does not answer for messages.
-		{"OCR on messages: the Row's cap", nwrOCR, &Row{MaxCompletionTokens: 1000}, APIFormatAnthropic,
-			`{"max_tokens":100000}`, `{"max_tokens":1000}`, RulesNone, false, 0},
+		{"OCR on messages: the Row's cap", nwrOCR, &Row{MaxCompletionTokens: 50000}, APIFormatAnthropic,
+			`{"max_tokens":100000}`, `{"max_tokens":50000}`, RulesNone, false, 0},
 		{"same model at another address: the Row alone", RowKey{Model: "glm-5.3", Address: "0x1111111111111111111111111111111111111111"}, nwrGLMRow(), APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":100000,"parallel_tool_calls":false}`,
-			`{"max_tokens":1000,"parallel_tool_calls":false,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesNone, false, 0},
+			`{"max_tokens":50000,"parallel_tool_calls":false,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesNone, false, 0},
 		// A broker no rule names: Normalize from the Row, as before.
 		{"unnamed row: the Row's cap and levels", nwrOther, nwrGLMRow(), APIFormatOpenAI,
 			`{"reasoning_effort":"minimal","max_tokens":100000,"parallel_tool_calls":false}`,
-			`{"max_tokens":1000,"parallel_tool_calls":false,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesNone, false, 0},
+			`{"max_tokens":50000,"parallel_tool_calls":false,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesNone, false, 0},
 		{"a surface with no rules", nwrGLM, nwrGLMRow(), "",
 			`{"reasoning_effort":"minimal","max_tokens":100000,"parallel_tool_calls":false}`,
-			`{"max_tokens":1000,"parallel_tool_calls":false,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesNone, false, 0},
+			`{"max_tokens":50000,"parallel_tool_calls":false,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`, RulesNone, false, 0},
 		{"a key rule data cannot name", RowKey{Model: "glm-5.3"}, nwrGLMRow(), APIFormatOpenAI,
 			`{"max_tokens":100000,"parallel_tool_calls":false}`,
-			`{"max_tokens":1000,"parallel_tool_calls":false}`, RulesNone, false, 0},
+			`{"max_tokens":50000,"parallel_tool_calls":false}`, RulesNone, false, 0},
 		{"a body that is not an object", nwrGLM, nwrGLMRow(), APIFormatOpenAI,
 			`[1]`, `[1]`, RulesPlanned, true, 0},
 		// A value the library cannot read stops every rule change.
@@ -206,6 +207,68 @@ func TestNormalizeWithRulesCapOff(t *testing.T) {
 	}
 	if !jsonEq(t, res.Body, `{"max_tokens":100000}`) || res.CapFromRules {
 		t.Errorf("%s capFromRules %v", res.Body, res.CapFromRules)
+	}
+}
+
+// The cap is the smaller of the rules' and the Row's: a caller can lower what
+// the rules say the row takes (to protect its engine), never raise it. On
+// both surfaces, clamped and injected, and where the rules part fails or the
+// body is too large to plan.
+func TestNormalizeWithRulesCapIsTheSmaller(t *testing.T) {
+	rs := builtinForTest(t)
+	pad := strings.Repeat("a", MaxRulesBody)
+	for _, c := range []struct {
+		name     string
+		rowCap   int
+		in       string
+		want     int64
+		fromRule bool
+	}{
+		{"Row lower: clamped to it", 16384, `"max_tokens":100000`, 16384, false},
+		{"Row lower: a value between the two is clamped", 16384, `"max_tokens":20000`, 16384, false},
+		{"Row lower: injected", 16384, `"seed":1`, 16384, false},
+		{"Row lower: a smaller request is as sent", 16384, `"max_tokens":512`, 512, false},
+		{"Row one below", 32767, `"max_tokens":100000`, 32767, false},
+		{"equal: the rules'", 32768, `"max_tokens":100000`, 32768, true},
+		{"Row one above", 32769, `"max_tokens":100000`, 32768, true},
+		{"Row higher: injected", 50000, `"seed":1`, 32768, true},
+		{"Row with none", 0, `"max_tokens":100000`, 32768, true},
+		{"Row negative: none", -1, `"max_tokens":100000`, 32768, true},
+		{"Row lower, body too large to plan", 16384, `"max_tokens":100000,"pad":"` + pad + `"`, 16384, false},
+	} {
+		for _, format := range []string{APIFormatOpenAI, APIFormatAnthropic} {
+			row := nwrGLMRow()
+			row.MaxCompletionTokens = c.rowCap
+			res, err := NormalizeWithRules(Request{Body: []byte("{" + c.in + "}"), Format: format}, rs, nwrGLM, row, allRules)
+			if err != nil {
+				t.Fatalf("%s %s: %v", c.name, format, err)
+			}
+			var got struct {
+				MaxTokens int64 `json:"max_tokens"`
+			}
+			if err := json.Unmarshal(res.Body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.MaxTokens != c.want || res.CapFromRules != c.fromRule || row.MaxCompletionTokens != c.rowCap {
+				t.Errorf("%s %s: max_tokens %d capFromRules %v row %d; want %d %v", c.name, format, got.MaxTokens, res.CapFromRules, row.MaxCompletionTokens, c.want, c.fromRule)
+			}
+		}
+	}
+
+	// The levels still come from the rules on a Row whose cap is lower.
+	row := nwrGLMRow()
+	row.ReasoningEffortLevels, row.MaxCompletionTokens = []string{"low", "high"}, 16384
+	res, err := NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"max","max_tokens":100000}`), Format: APIFormatOpenAI}, rs, nwrGLM, row, allRules)
+	if err != nil || res.CapFromRules || !res.LevelsFromRules || !jsonEq(t, res.Body, `{"max_tokens":16384,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"max"}}`) {
+		t.Errorf("levels: %s cap %v levels %v %v", res.Body, res.CapFromRules, res.LevelsFromRules, err)
+	}
+
+	// The rules part failing keeps the lower cap too.
+	defer func(p func(*Ruleset, []byte, Endpoint, []RowKey, PlanOptions) (PlanResult, error)) { planRules = p }(planRules)
+	planRules = func(*Ruleset, []byte, Endpoint, []RowKey, PlanOptions) (PlanResult, error) { panic("plan") }
+	res, err = NormalizeWithRules(Request{Body: []byte(`{"max_tokens":100000}`), Format: APIFormatOpenAI}, rs, nwrGLM, row, allRules)
+	if err != nil || res.Rules != RulesFailed || res.CapFromRules || !jsonEq(t, res.Body, `{"max_tokens":16384}`) {
+		t.Errorf("failed: %q %s cap %v %v", res.Rules, res.Body, res.CapFromRules, err)
 	}
 }
 
@@ -431,7 +494,7 @@ func TestNormalizeWithRulesOutcomes(t *testing.T) {
 	}
 	// The rules ask for a rewrite Apply does not make: reported as skipped,
 	// nothing changed, not unreadable.
-	res := run(nwrGLM, &Row{MaxCompletionTokens: 1000}, APIFormatOpenAI, `{"reasoning_effort":"minimal","chat_template_kwargs":{"reasoning_effort":"high"},"max_tokens":10}`)
+	res := run(nwrGLM, &Row{MaxCompletionTokens: 50000}, APIFormatOpenAI, `{"reasoning_effort":"minimal","chat_template_kwargs":{"reasoning_effort":"high"},"max_tokens":10}`)
 	if res.Rules != RulesPlanned || len(res.RuleChanges) != 0 || len(res.RuleSkipped) != 1 || res.RuleSkipped[0].Param != "reasoning_effort" {
 		t.Errorf("skipped rewrite: %q %+v %+v", res.Rules, res.RuleChanges, res.RuleSkipped)
 	}
@@ -563,7 +626,7 @@ func TestNormalizeWithRulesLevelsFromRules(t *testing.T) {
 func TestNormalizeWithRulesPanicOutsidePlan(t *testing.T) {
 	rs := builtinForTest(t)
 	in := []byte(`{"reasoning_effort":"max","parallel_tool_calls":false,"max_tokens":100000}`)
-	row := &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 1000}
+	row := &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 50000}
 	want, err := Normalize(Request{Body: in, Format: APIFormatOpenAI}, row, allOn)
 	if err != nil {
 		t.Fatal(err)
@@ -600,10 +663,10 @@ func TestNormalizeWithRulesPanicOutsidePlan(t *testing.T) {
 // max_tokens), so the cap is never skipped; Off and DryRun use the Row's.
 func TestNormalizeWithRulesNoSpellingStillCaps(t *testing.T) {
 	rs := builtinForTest(t)
-	row := &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs"}, MaxCompletionTokens: 1000}
+	row := &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs"}, MaxCompletionTokens: 50000}
 	for _, in := range []string{`{"seed":1}`, `{"max_tokens":100000}`} {
 		res, err := NormalizeWithRules(Request{Body: []byte(in), Format: APIFormatOpenAI}, rs, nwrOGM, row, allRules)
-		if err != nil || !res.CapFromRules || !strings.Contains(string(res.Body), `"max_tokens":32768`) || row.MaxCompletionTokens != 1000 {
+		if err != nil || !res.CapFromRules || !strings.Contains(string(res.Body), `"max_tokens":32768`) || row.MaxCompletionTokens != 50000 {
 			t.Errorf("On %s: %s %v %v", in, res.Body, res.CapFromRules, err)
 		}
 		for _, mode := range []Mode{Off, DryRun} {
@@ -611,7 +674,7 @@ func TestNormalizeWithRulesNoSpellingStillCaps(t *testing.T) {
 			opts.Rules = mode
 			want, _ := Normalize(Request{Body: []byte(in), Format: APIFormatOpenAI}, row, opts)
 			res, err := NormalizeWithRules(Request{Body: []byte(in), Format: APIFormatOpenAI}, rs, nwrOGM, row, opts)
-			if err != nil || res.CapFromRules || !bytes.Equal(res.Body, want.Body) || !strings.Contains(string(res.Body), `"max_tokens":1000`) {
+			if err != nil || res.CapFromRules || !bytes.Equal(res.Body, want.Body) || !strings.Contains(string(res.Body), `"max_tokens":50000`) {
 				t.Errorf("mode %v %s: %s, want %s", mode, in, res.Body, want.Body)
 			}
 		}
@@ -637,7 +700,7 @@ func TestNormalizeWithRulesLevelsWithCapOff(t *testing.T) {
 	rs := builtinForTest(t)
 	opts := allRules
 	opts.CapOutput = Off
-	res, err := NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"max","max_tokens":100000}`), Format: APIFormatOpenAI}, rs, nwrGLM, &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 1000}, opts)
+	res, err := NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"max","max_tokens":100000}`), Format: APIFormatOpenAI}, rs, nwrGLM, &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high"}, MaxCompletionTokens: 50000}, opts)
 	if err != nil || res.CapFromRules || !res.LevelsFromRules || !jsonEq(t, res.Body, `{"max_tokens":100000,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"max"}}`) {
 		t.Errorf("%s cap %v levels %v %v", res.Body, res.CapFromRules, res.LevelsFromRules, err)
 	}
@@ -648,7 +711,7 @@ func TestNormalizeWithRulesLevelsWithCapOff(t *testing.T) {
 func TestNormalizeWithRulesBrokerShapes(t *testing.T) {
 	rs := builtinForTest(t)
 	broker := Options{Translate: On, CapOutput: On, Rules: On}
-	row := &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high", "max"}, MaxCompletionTokens: 1000}
+	row := &Row{SupportedParameters: []string{"reasoning_effort", "chat_template_kwargs", "max_tokens"}, ReasoningEffortLevels: []string{"low", "high", "max"}, MaxCompletionTokens: 50000}
 	res, err := NormalizeWithRules(Request{Body: []byte(`{"reasoning_effort":"minimal","parallel_tool_calls":false,"max_tokens":100000}`), Format: APIFormatOpenAI}, rs, nwrGLM, row, broker)
 	if err != nil || !jsonEq(t, res.Body, `{"max_tokens":32768,"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"low"}}`) {
 		t.Errorf("broker options: %s %v", res.Body, err)
@@ -702,7 +765,7 @@ func TestNormalizeWithRulesBodyBoundByte(t *testing.T) {
 // still judges the body.
 func TestNormalizeWithRulesCapKeepsRowFields(t *testing.T) {
 	rs := builtinForTest(t)
-	row := &Row{SupportedParameters: []string{"max_tokens"}, RequestProfile: RequestProfileSGLang, MaxCompletionTokens: 1000}
+	row := &Row{SupportedParameters: []string{"max_tokens"}, RequestProfile: RequestProfileSGLang, MaxCompletionTokens: 50000}
 	res, err := NormalizeWithRules(Request{Body: []byte(`{"thinking":{"type":"enabled","display":"updates"},"max_tokens":100000}`), Format: APIFormatAnthropic}, rs, nwrOGM, row, allRules)
 	if err != nil || !res.CapFromRules || !jsonEq(t, res.Body, `{"thinking":{"type":"enabled"},"max_tokens":32768}`) {
 		t.Errorf("%s %v %v", res.Body, res.CapFromRules, err)
