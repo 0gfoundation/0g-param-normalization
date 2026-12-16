@@ -833,7 +833,8 @@
         "category": "translate",
         "translations": [
           "reasoning_effort",
-          "output_config.effort"
+          "output_config.effort",
+          "thinking_budget"
         ]
       }
     },

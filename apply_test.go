@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -608,6 +609,8 @@ func wantApplied(ep Endpoint, param, class, tr string) bool {
 	switch {
 	case strings.HasPrefix(tr, TranslationLevelPrefix):
 		return true
+	case param == "thinking.budget_tokens" && tr == "thinking_budget":
+		return true
 	case strings.HasPrefix(tr, TranslationThinkingModePrefix):
 		return ep == EndpointMessages && param == "thinking.type" && class == "enabled" && tr == TranslationThinkingModePrefix+"adaptive"
 	case tr == "enable_thinking" && !offClass(class):
@@ -1192,6 +1195,296 @@ func TestApplyThinkingOnAsEnableThinking(t *testing.T) {
 		if string(r.Body) != want || !reflect.DeepEqual(got, wantCh) || len(r.Skipped) != c.skipped {
 			t.Errorf("%s: body %s changes %v skipped %v", c.name, r.Body, changeStrings(r), skippedStrings(r))
 		}
+	}
+}
+
+// thinking.budget_tokens on a row that reads enable_thinking and
+// thinking_budget: the budget goes with the switch, or neither moves.
+func TestApplyBudgetAsThinkingBudget(t *testing.T) {
+	const on = `"thinking.type":{"enabled":"translate:enable_thinking","disabled":"translate:enable_thinking"},`
+	const native = `"thinking.type":{"enabled":"supported","disabled":"translate:enable_thinking"},`
+	const budget = `"thinking.budget_tokens":"translate:thinking_budget","thinking_budget":"supported",` +
+		`"enable_thinking":{"false":"supported","true":"supported"},"reasoning_effort":{"none":"translate:enable_thinking"}`
+	const moved, switched = "thinking.budget_tokens:present->thinking_budget", "thinking.type:enabled->enable_thinking:on"
+	cases := []struct {
+		name, rules, body, want string
+		changes                 []string
+		skipped                 int
+	}{
+		{"both move", on, `{"model":"m","thinking":{"type":"enabled","budget_tokens":2000}}`,
+			`{"model":"m","thinking_budget":2000,"enable_thinking":true}`, []string{moved, switched}, 0},
+		{"member order does not matter", on, `{"model":"m","thinking":{"budget_tokens":2000,"type":"enabled"}}`,
+			`{"model":"m","thinking_budget":2000,"enable_thinking":true}`, []string{moved, switched}, 0},
+		{"the switch already sent", on, `{"model":"m","enable_thinking":true,"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			`{"model":"m","enable_thinking":true,"thinking_budget":2000}`, []string{moved, switched}, 0},
+		{"the same budget already sent", on, `{"model":"m","thinking_budget":2000,"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			`{"model":"m","thinking_budget":2000,"enable_thinking":true}`, []string{moved, switched}, 0},
+		{"another budget sent: neither moves", on, `{"model":"m","thinking_budget":9,"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			``, nil, 2},
+		{"enable_thinking false: neither moves", on, `{"model":"m","enable_thinking":false,"thinking":{"type":"enabled","budget_tokens":2000}}`,
+			``, nil, 2},
+		{"a display mode keeps the object: neither moves", on, `{"model":"m","thinking":{"type":"enabled","budget_tokens":2000,"display":"omitted"}}`,
+			``, nil, 2},
+		{"adaptive is not a plain on: neither moves", on, `{"model":"m","thinking":{"type":"adaptive","budget_tokens":2000}}`,
+			``, nil, 1},
+		{"thinking off: the budget goes with the object", on, `{"model":"m","thinking":{"type":"disabled","budget_tokens":2000}}`,
+			`{"model":"m","enable_thinking":false}`, []string{"thinking.type:disabled->enable_thinking:off", "thinking.budget_tokens"}, 0},
+		{"a dropped member goes first", on + `"thinking.display":{"summarized":"ignored"},`, `{"model":"m","thinking":{"type":"enabled","budget_tokens":2000,"display":"summarized"}}`,
+			`{"model":"m","thinking_budget":2000,"enable_thinking":true}`, []string{"thinking.display", moved, switched}, 0},
+		{"so does another dropped member", on + `"thinking.clear_thinking":"ignored",`, `{"model":"m","thinking":{"type":"enabled","budget_tokens":2000,"clear_thinking":false}}`,
+			`{"model":"m","thinking_budget":2000,"enable_thinking":true}`, []string{"thinking.clear_thinking", moved, switched}, 0},
+		{"null members left alone go with the budget", on, `{"model":"m","thinking":{"type":null,"budget_tokens":2000}}`,
+			`{"model":"m","thinking_budget":2000}`, []string{moved}, 0},
+		{"a budget without a type", on, `{"model":"m","thinking":{"budget_tokens":2000}}`,
+			`{"model":"m","thinking_budget":2000}`, []string{moved}, 0},
+		{"a row that takes enabled as sent: only the budget moves", native, `{"model":"m","thinking":{"type":"enabled","budget_tokens":2000}}`,
+			`{"model":"m","thinking":{"type":"enabled"},"thinking_budget":2000}`, []string{moved}, 0},
+		{"off in another spelling: the budget stays", on, `{"model":"m","reasoning_effort":"none","thinking":{"budget_tokens":2000}}`,
+			`{"model":"m","thinking":{"budget_tokens":2000},"enable_thinking":false}`, []string{"reasoning_effort:none->enable_thinking:off"}, 1},
+		{"a budget Plan cannot read: nothing moves", on, `{"model":"m","thinking":{"type":"enabled","budget_tokens":"2000"}}`,
+			``, nil, 1},
+	}
+	for _, c := range cases {
+		r := planApply(t, `{"identity":"a","model":"m","params":{`+c.rules+budget+`}}`, EndpointChat, c.body, PlanOptions{})
+		want := c.want
+		if want == "" {
+			want = c.body
+		}
+		if string(r.Body) != want || !reflect.DeepEqual(changeStrings(r), c.changes) || len(r.Skipped) != c.skipped {
+			t.Errorf("%s: body %s changes %v skipped %v", c.name, r.Body, changeStrings(r), skippedStrings(r))
+		}
+	}
+}
+
+// A budget outside the limits the row's rules give stays as sent, and the
+// switch with it: upstream refuses the number as thinking_budget.
+func TestApplyBudgetOutsideItsLimits(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:enable_thinking"},` +
+		`"thinking.budget_tokens":{"present":"translate:thinking_budget","limits":{"min":1,"max":81920}}}}`
+	for budget, moves := range map[string]bool{"0": false, "1": true, "81920": true, "81921": false} {
+		body := `{"model":"m","thinking":{"type":"enabled","budget_tokens":` + budget + `}}`
+		want := body
+		if moves {
+			want = `{"model":"m","thinking_budget":` + budget + `,"enable_thinking":true}`
+		}
+		if r := planApply(t, row, EndpointChat, body, PlanOptions{}); string(r.Body) != want {
+			t.Errorf("budget %s: body %s", budget, r.Body)
+		}
+	}
+}
+
+// Another value's avoid does not hold the budget back; its own and the output
+// cap's do, whether or not the request sends a cap.
+func TestApplyBudgetBesideAvoidedValues(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:enable_thinking"},"stop":"rejected",` +
+		`"max_tokens":{"limits":{"max":32768}},"thinking.budget_tokens":"translate:thinking_budget"}}`
+	for body, want := range map[string]string{
+		`{"model":"m","stop":["x"],"thinking":{"type":"enabled","budget_tokens":2000}}`:                    `{"model":"m","stop":["x"],"thinking_budget":2000,"enable_thinking":true}`,
+		`{"model":"m","thinking":{"type":"enabled","budget_tokens":32000}}`:                                ``,
+		`{"model":"m","max_tokens":100000,"thinking":{"type":"enabled","budget_tokens":32000}}`:            ``,
+		`{"model":"m","max_completion_tokens":100000,"thinking":{"type":"enabled","budget_tokens":50000}}`: ``,
+		`{"model":"m","max_tokens":100000,"thinking":{"type":"enabled","budget_tokens":2000}}`:             `{"model":"m","max_tokens":100000,"thinking_budget":2000,"enable_thinking":true}`,
+	} {
+		if want == "" {
+			want = body
+		}
+		if r := planApply(t, row, EndpointChat, body, PlanOptions{}); string(r.Body) != want {
+			t.Errorf("%s: body %s", body, r.Body)
+		}
+	}
+}
+
+// Changes: dropped thinking.* members first, the rest in the plan's order.
+func TestApplyChangesOrder(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"temperature":"ignored","reasoning_effort":{"low":"translate:level:high"},"thinking.type":{"adaptive":"supported"},"thinking.display":{"updates":"ignored"}}}`
+	body := `{"model":"m","reasoning_effort":"low","temperature":0.5,"thinking":{"type":"adaptive","display":"updates"}}`
+	p, err := Plan(mustParse(t, bundle(1, "", row)), []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"thinking.display"}
+	for _, d := range p.Rows[0].Decisions {
+		if (d.Do == Drop || d.Do == Rewrite) && d.Param != "thinking.display" {
+			want = append(want, d.Param)
+		}
+	}
+	r := planApply(t, row, EndpointChat, body, PlanOptions{})
+	var got []string
+	for _, c := range r.Changes {
+		got = append(got, c.Param)
+	}
+	if len(got) != 3 || !reflect.DeepEqual(got, want) {
+		t.Errorf("order %v, want %v", got, want)
+	}
+}
+
+// Plan judges the off on the body Apply writes it in: without the members the
+// row's rules drop.
+func TestPlanOffWinsBesideADroppedMember(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"reasoning_effort":{"none":"translate:thinking"},"output_config.effort":{"high":"ignored"},"thinking.display":{"updates":"ignored"}}}`
+	body := []byte(`{"model":"m","reasoning_effort":"none","output_config":{"effort":"high"},"thinking":{"display":"updates"}}`)
+	p, err := Plan(mustParse(t, bundle(1, "", row)), body, EndpointChat, []RowKey{applyKey}, PlanOptions{})
+	if err != nil || !p.Rows[0].Servable {
+		t.Fatalf("err %v plan %+v", err, p.Rows)
+	}
+	r, err := Apply(body, EndpointChat, p.Rows[0])
+	if err != nil || string(r.Body) != `{"model":"m","thinking":{"type":"disabled"}}` {
+		t.Errorf("err %v body %s", err, r.Body)
+	}
+}
+
+// A dropped member of the thinking object goes before an off written there,
+// which would otherwise stay as sent beside it.
+func TestApplyDroppedMemberBeforeAnOffInItsObject(t *testing.T) {
+	const row = `{"identity":"a","model":"m","params":{"reasoning_effort":{"none":"translate:thinking"},"thinking.display":{"updates":"ignored"}}}`
+	r := planApply(t, row, EndpointChat, `{"model":"m","reasoning_effort":"none","thinking":{"display":"updates"}}`, PlanOptions{})
+	if string(r.Body) != `{"model":"m","thinking":{"type":"disabled"}}` || len(r.Skipped) != 0 {
+		t.Errorf("body %s skipped %v", r.Body, skippedStrings(r))
+	}
+}
+
+// Every combination of what a budget travels with, over every kind of row:
+// the budget and its switch move together or stay together, and a budget is
+// only moved where the row can take it.
+func TestApplyBudgetMatrix(t *testing.T) {
+	opt := func(vals ...string) []string { return append([]string{""}, vals...) }
+	types := opt(`"type":"enabled"`, `"type":"disabled"`, `"type":"adaptive"`, `"type":"ENABLED"`, `"type":null`)
+	budgets := []string{"0", "1", "2000", "32000", "50000", "81920", "81921"}
+	members := opt(`"display":"updates"`, `"display":null`, `"foo":1`)
+	caps := opt(`"max_tokens":1000`, `"max_tokens":32768`, `"max_tokens":100000`, `"max_completion_tokens":100000`)
+	others := opt(`"enable_thinking":true`, `"enable_thinking":false`, `"enable_thinking":null`, `"reasoning_effort":"none"`,
+		`"reasoning_effort":"high"`, `"thinking_budget":2000`, `"thinking_budget":9`, `"thinking_budget":null`, `"stop":["x"]`)
+	typeRules := []string{`{"enabled":"translate:enable_thinking","disabled":"translate:enable_thinking"}`, `{"enabled":"supported","disabled":"supported"}`, `{"enabled":"rejected"}`}
+	moved := 0
+	for _, typeRule := range typeRules {
+		for _, display := range []string{"", `"thinking.display":{"updates":"ignored"},`} {
+			for _, capRule := range []string{"", `"max_tokens":{"limits":{"max":32768}},`} {
+				rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"thinking.type":`+typeRule+`,`+display+capRule+
+					`"stop":"rejected","reasoning_effort":{"none":"translate:enable_thinking","high":"supported"},"thinking_budget":"supported",`+
+					`"enable_thinking":{"true":"supported","false":"supported"},`+
+					`"thinking.budget_tokens":{"present":"translate:thinking_budget","limits":{"min":1,"max":81920}}}}`))
+				for _, typ := range types {
+					for _, b := range budgets {
+						for _, m := range members {
+							for _, c := range caps {
+								for _, o := range others {
+									for _, strict := range []bool{false, true} {
+										in := []string{`"budget_tokens":` + b}
+										for _, x := range []string{typ, m} {
+											if x != "" {
+												in = append(in, x)
+											}
+										}
+										fields := []string{`"model":"m"`, `"thinking":{` + strings.Join(in, ",") + `}`}
+										for _, x := range []string{c, o} {
+											if x != "" {
+												fields = append(fields, x)
+											}
+										}
+										body := "{" + strings.Join(fields, ",") + "}"
+										if checkBudgetMove(t, rs, body, b, typeRule, capRule != "", strict) {
+											moved++
+										}
+										if t.Failed() {
+											return
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if moved < 1000 {
+		t.Errorf("only %d bodies moved a budget", moved)
+	}
+}
+
+// checkBudgetMove applies the row's plan to body and reports whether the
+// budget moved. A refused plan is carried out too (a pinned request is).
+func checkBudgetMove(t *testing.T, rs *Ruleset, body, budget, typeRule string, capped, strict bool) bool {
+	t.Helper()
+	p, _ := Plan(rs, []byte(body), EndpointChat, []RowKey{applyKey}, PlanOptions{RequireParameters: strict})
+	r, err := Apply([]byte(body), EndpointChat, p.Rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	type req struct {
+		Thinking map[string]any `json:"thinking"`
+		Budget   *float64       `json:"thinking_budget"`
+		Enable   *bool          `json:"enable_thinking"`
+		Effort   string         `json:"reasoning_effort"`
+		Cap      *float64       `json:"max_tokens"`
+		Cap2     *float64       `json:"max_completion_tokens"`
+	}
+	var in, out req
+	if json.Unmarshal([]byte(body), &in) != nil || json.Unmarshal(r.Body, &out) != nil {
+		t.Fatalf("%s -> %s", body, r.Body)
+	}
+	n := in.Thinking["budget_tokens"].(float64)
+	fail := func(why string) { t.Errorf("%s: %s (strict %v, rule %s)\n-> %s", why, body, strict, typeRule, r.Body) }
+	_, stays := out.Thinking["budget_tokens"]
+	did := false
+	for _, c := range r.Changes {
+		did = did || c.Param == "thinking.budget_tokens" && c.To == "thinking_budget"
+	}
+	off := in.Thinking["type"] == "disabled" || in.Enable != nil && !*in.Enable || in.Effort == "none"
+	if !did {
+		reported := false
+		for _, c := range r.Changes {
+			reported = reported || c.Param == "thinking.budget_tokens"
+		}
+		switch {
+		case !stays && !(off && reported):
+			fail("the budget is gone and nobody said so")
+		case stays && (out.Thinking["budget_tokens"] != n || out.Thinking["type"] != in.Thinking["type"]):
+			fail("the budget stayed, its switch did not")
+		case !reflect.DeepEqual(in.Budget, out.Budget):
+			fail("thinking_budget changed")
+		}
+		return false
+	}
+	needsSwitch := in.Thinking["type"] == "enabled" && strings.Contains(typeRule, `"enabled":"translate`)
+	switch {
+	case stays || out.Budget == nil || *out.Budget != n:
+		fail("moved, but not as one number under the new name")
+	case n < 1 || n > 81920:
+		fail("moved outside the row's limits")
+	case capped && n > 32768-AnswerRoom && (in.Cap == nil && in.Cap2 == nil || in.Cap != nil && *in.Cap > 32768 || in.Cap2 != nil && *in.Cap2 > 32768):
+		// a cap of the request's own, within the row's, is the caller's choice (AnswerRoom)
+		fail("moved with no room below the row's cap")
+	case off:
+		fail("moved beside an off")
+	case in.Budget != nil && *in.Budget != n:
+		fail("moved over another budget")
+	case in.Thinking["type"] != nil && in.Thinking["type"] != "enabled" || strings.Contains(typeRule, "rejected") && in.Thinking["type"] != nil:
+		fail("moved beside a type the row does not take")
+	case needsSwitch && (out.Enable == nil || !*out.Enable || out.Thinking != nil):
+		fail("moved without its switch")
+	case !needsSwitch && in.Thinking["type"] != out.Thinking["type"]:
+		fail("the switch the row takes changed")
+	}
+	return true
+}
+
+// The budget leaves the thinking object before the switch takes it away,
+// whatever order the plan lists them in.
+func TestApplyBudgetBeforeItsSwitch(t *testing.T) {
+	body := []byte(`{"model":"m","thinking":{"type":"enabled","budget_tokens":2000}}`)
+	rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"thinking.type":{"enabled":"translate:enable_thinking"},"thinking.budget_tokens":"translate:thinking_budget"}}`))
+	p, err := Plan(rs, body, EndpointChat, []RowKey{applyKey}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := p.Rows[0]
+	for range 2 {
+		r, err := Apply(body, EndpointChat, rp)
+		if err != nil || string(r.Body) != `{"model":"m","thinking_budget":2000,"enable_thinking":true}` {
+			t.Errorf("%v: body %s err %v", rp.Decisions, r.Body, err)
+		}
+		slices.Reverse(rp.Decisions)
 	}
 }
 

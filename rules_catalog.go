@@ -302,7 +302,7 @@ var catalog = map[string]paramSpec{
 	// GLM-style templates. Its "chat_template_kwargs" translation writes the
 	// template's own enable_thinking switch, as for reasoning_effort.
 	"chat_template_kwargs.reasoning_effort": reasoningEffort,
-	"thinking.budget_tokens":                {category: CategoryTranslate, classes: present, translations: []string{"reasoning_effort", "output_config.effort"}, limits: true},
+	"thinking.budget_tokens":                {category: CategoryTranslate, classes: present, translations: []string{"reasoning_effort", "output_config.effort", "thinking_budget"}, limits: true},
 	// thinking.display: "omitted" changes the response (no thinking text), so a
 	// row that cannot serve it is avoided; the other values only shape what is
 	// shown and are dropped (as the SGLang request profile does). Claude Code
