@@ -132,7 +132,7 @@
     "top_logprobs": "supported",
     "verbosity": "ignored"
   },
-  "glm-5.3-flash": {
+  "glm-5.3-flash 0x2161583f7ba3a01c011987e418f8ce957649348c": {
     "chat_template_kwargs.enable_thinking": {
       "false": "ignored"
     },
@@ -178,6 +178,50 @@
     "top_logprobs": "supported",
     "verbosity": "ignored"
   },
+  "glm-5.3-flash 0xd14b937ad1c5d944124717bdc8d1c6e8d675150e": {
+    "chat_template_kwargs.enable_thinking": {
+      "false": "ignored"
+    },
+    "enable_thinking": {
+      "false": "ignored"
+    },
+    "logprobs": "supported",
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "n": "supported",
+    "parallel_tool_calls": "supported",
+    "reasoning_effort": {
+      "high": "supported",
+      "low": "supported",
+      "max": "supported",
+      "medium": "translate:level:low",
+      "minimal": "translate:level:low",
+      "none": "ignored",
+      "xhigh": "translate:level:high"
+    },
+    "response_format": {
+      "json_object": "supported",
+      "json_schema_strict": "supported"
+    },
+    "stop": "supported",
+    "thinking.type": {
+      "disabled": "ignored"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "ignored",
+      "none": "supported",
+      "required": "ignored"
+    },
+    "tools": {
+      "function": "supported"
+    },
+    "top_logprobs": "supported",
+    "verbosity": "ignored"
+  },
   "0GM-1.0-35B-A3B messages": {
     "max_tokens": {
       "limits": {
@@ -218,7 +262,27 @@
       "function": "supported"
     }
   },
-  "glm-5.3-flash messages": {
+  "glm-5.3-flash messages 0x2161583f7ba3a01c011987e418f8ce957649348c": {
+    "max_tokens": {
+      "limits": {
+        "max": 32768
+      }
+    },
+    "parallel_tool_calls": "supported",
+    "stop_sequences": "supported",
+    "thinking.type": {
+      "disabled": "rejected"
+    },
+    "tool_choice": {
+      "auto": "supported",
+      "function": "ignored",
+      "none": "supported"
+    },
+    "tools": {
+      "function": "supported"
+    }
+  },
+  "glm-5.3-flash messages 0xd14b937ad1c5d944124717bdc8d1c6e8d675150e": {
     "max_tokens": {
       "limits": {
         "max": 32768

@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "version": 5,
+  "version": 6,
   "env": "any",
-  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from probes (staging, and mainnet for glm-5.3 on /v1/messages; chat: 2026-12-02, all five rows; /v1/messages: 2026-12-07, two rows, and glm-5.3 on 2026-12-09 on mainnet, its staging broker not being reachable; the other two rows do not serve the surface; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Translations are written as translations: the broker carries out these rules for its own row (D16, K26) from the broker release that calls NormalizeWithRules (library v0.4.0 or later); a broker before that does not. While the router only plans broker rows (dry run counts) it may take this version before that broker release; once it avoids broker rows by rule, it takes a version that adds a translation only after that broker release. A body over 1 MiB is not planned, by the router or the broker alike (library MaxRulesBody, router ParamPlanMaxBody): the rules' drops and translations do not reach it (the broker still applies the output cap and the rules' levels). The router measures the body it routes on (for a sealed request the preview's, without the sealed fields), the broker the one it forwards, so near the bound the two can differ. The two thinking-off translations on the 0GM rows were checked on staging on 2026-12-09 (content and length, three runs each).",
+  "note": "The 0G Foundation broker rows (keyed by address: the router stores no identity for them) of models listed in the public mainnet /v1/providers, from probes (staging, and mainnet for glm-5.3 on /v1/messages; chat: 2026-12-02, the five models' first rows; /v1/messages: 2026-12-07, two rows, and glm-5.3 on 2026-12-09 on mainnet, its staging broker not being reachable; 0GM-1.0-35B-A3B-SIA and Unlimited-OCR do not serve the surface; a second glm-5.3-flash broker, chat and /v1/messages, on mainnet on 2026-12-17; none serves /v1/responses): a value whose effect it measured is supported, one it did not settle (sampling parameters whose bad-value control the router refused first, levels with no measurable difference) is not written. Only such models may appear here; rules for preview or unreleased models stay out of this public repository (signed delivery to brokers, the router's private rules). Translations are written as translations: the broker carries out these rules for its own row (D16, K26) from the broker release that calls NormalizeWithRules (library v0.4.0 or later); a broker before that does not. While the router only plans broker rows (dry run counts) it may take this version before that broker release; once it avoids broker rows by rule, it takes a version that adds a translation only after that broker release. A body over 1 MiB is not planned, by the router or the broker alike (library MaxRulesBody, router ParamPlanMaxBody): the rules' drops and translations do not reach it (the broker still applies the output cap and the rules' levels). The router measures the body it routes on (for a sealed request the preview's, without the sealed fields), the broker the one it forwards, so near the bound the two can differ. The two thinking-off translations on the 0GM rows were checked on staging on 2026-12-09 (content and length, three runs each).",
   "families": [],
   "rows": [
     {
@@ -301,6 +301,73 @@
     },
     {
       "identity": "",
+      "model": "glm-5.3-flash",
+      "address": "0xd14b937ad1c5d944124717bdc8d1c6e8d675150e",
+      "endpoint": "chat",
+      "params": {
+        "chat_template_kwargs.enable_thinking": {
+          "false": "ignored"
+        },
+        "enable_thinking": {
+          "false": "ignored"
+        },
+        "logprobs": "supported",
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "n": "supported",
+        "parallel_tool_calls": "supported",
+        "reasoning_effort": {
+          "high": "supported",
+          "low": "supported",
+          "max": "supported",
+          "medium": "translate:level:low",
+          "minimal": "translate:level:low",
+          "none": "ignored",
+          "xhigh": "translate:level:high"
+        },
+        "response_format": {
+          "json_object": "supported",
+          "json_schema_strict": "supported"
+        },
+        "stop": "supported",
+        "thinking.type": {
+          "disabled": "ignored"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "ignored",
+          "none": "supported",
+          "required": "ignored"
+        },
+        "tools": {
+          "function": "supported"
+        },
+        "top_logprobs": "supported",
+        "verbosity": "ignored"
+      },
+      "source": {
+        "chat_template_kwargs.enable_thinking": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (thinks anyway, 2 of 2)",
+        "enable_thinking": "copied from the row 0x2161583f… (same model and engine), not measured on this row (a self-hosted broker drops the top-level field before the rules run)",
+        "logprobs": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (logprobs returned)",
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "n": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (n 2 returned two choices)",
+        "parallel_tool_calls": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (asked for two cities: two calls in 3 of 3 without it, one call in 3 of 3 with false)",
+        "reasoning_effort": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (reasoning tokens on one question: low 38, high 49-53, max 79; sent as is today medium 31-38 sits with low, xhigh 45-53 with high, minimal 89-91 with none, which thinks anyway at 91-97); the levels are translated as on the first row",
+        "response_format": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (json_object 3 of 3 a JSON object; strict json_schema 11 of 11 with exactly the schema's keys, on three prompts, one inviting prose)",
+        "stop": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (stop halted generation 3 of 3: an empty answer at 10-15 output tokens, against the full answer at 27 without it; the stop fell in the thinking, as on the first row)",
+        "thinking.type": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (thinks anyway, 2 of 2)",
+        "tool_choice": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (auto called 2 of 2, none called 0 of 2 on a prompt that invites a call; required called 1 of 2, so ignored); function: copied from the row 0x2161583f… (same model and engine), not measured on this row",
+        "tools": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (called the tool)",
+        "top_logprobs": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (two alternatives per token)",
+        "verbosity": "copied from the row 0x2161583f… (same model and engine), not measured on this row"
+      },
+      "note": "A second glm-5.3-flash broker (the same model on another machine, 2026-12-17), measured on mainnet pinned to it (the serving address is recorded per request for the second round only; the first round's cells rest on the pin). Thinking cannot be turned off: every off spelling probed thinks anyway. minimal is the lowest level of thinking: the broker writes it low from the broker release that calls NormalizeWithRules (library v0.4.0 or later). A required tool_choice was answered with a call in some runs and not in others (on the first row too), so it is ignored. seed and top_k are not written: at temperature 1 the same seed, and top_k 1, gave different answers on two runs each."
+    },
+    {
+      "identity": "",
       "model": "0GM-1.0-35B-A3B",
       "address": "0xf4fb8d2bd856e672b5f9848b0ed235a20079b250",
       "endpoint": "messages",
@@ -401,6 +468,41 @@
         "tools": "staging probe 2026-12-07 (/v1/messages via the gateway, pinned; 3 or more requests per value)"
       },
       "note": "On /v1/messages thinking disabled is refused (400: the glm45 reasoning parser is always on; on chat it is ignored). A named tool is answered without a tool call (0 of 6). tool_choice any is not written: 3 of 6 made the call. disable_parallel_tool_use is honoured (one call where two are made without it, 3 of 3). stop_sequences halts generation (6 of 6), but every stop measured fell in the thinking, which cannot be turned off here, so the answer came back empty; a stop inside the answer itself was not observed on this row. stop_reason reports end_turn. Not written: output_config.effort levels and thinking.budget_tokens (no measurable difference), thinking enabled / adaptive, sampling parameters."
+    },
+    {
+      "identity": "",
+      "model": "glm-5.3-flash",
+      "address": "0xd14b937ad1c5d944124717bdc8d1c6e8d675150e",
+      "endpoint": "messages",
+      "params": {
+        "max_tokens": {
+          "limits": {
+            "max": 32768
+          }
+        },
+        "parallel_tool_calls": "supported",
+        "stop_sequences": "supported",
+        "thinking.type": {
+          "disabled": "rejected"
+        },
+        "tool_choice": {
+          "auto": "supported",
+          "function": "ignored",
+          "none": "supported"
+        },
+        "tools": {
+          "function": "supported"
+        }
+      },
+      "source": {
+        "max_tokens": "declared max_completion_tokens on /v1/providers",
+        "parallel_tool_calls": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (disable_parallel_tool_use: two calls in 3 of 3 without it, one call in 3 of 3 with it)",
+        "stop_sequences": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (halted generation 3 of 3: an empty answer at 10-16 output tokens, against the full answer at 70 without it; the stop fell in the thinking)",
+        "thinking.type": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (disabled: 400 in 2 of 2, the glm45 reasoning parser is always on)",
+        "tool_choice": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (auto called 2 of 2, none called 0 of 2; a named tool called 1 of 2, so ignored)",
+        "tools": "mainnet probe 2026-12-17, pinned to this row with X-0G-Provider-Allow (called the tool)"
+      },
+      "note": "A second glm-5.3-flash broker (2026-12-17), measured on mainnet pinned to it. On /v1/messages thinking disabled is refused (400; on chat it is ignored). A named tool was called in some runs and not in others, so it is ignored; with none, one answer carried the model's raw tool-call markup as text (no tool call was made); tool_choice any is not written (not measured on this row). stop_sequences halts generation, but the stop measured fell in the thinking, so the answer came back empty; stop_reason reports end_turn. Not written: output_config.effort levels, thinking.budget_tokens, thinking enabled / adaptive, sampling parameters."
     }
   ]
 }

@@ -47,8 +47,8 @@ func TestBuiltinRulesParse(t *testing.T) {
 	}
 	// Callers log this version beside what the rules decided: a change to the
 	// built-in rows must raise it (and this number).
-	if v := s.Rules().Version(); v != 5 {
-		t.Fatalf("built-in rules version %d, want 5", v)
+	if v := s.Rules().Version(); v != 6 {
+		t.Fatalf("built-in rules version %d, want 6", v)
 	}
 }
 
@@ -60,6 +60,13 @@ func TestBuiltinRowsGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[string]map[string]any{}
+	// chat rows are keyed by the model; a row for another endpoint by
+	// "model endpoint"; where a model has several rows on an endpoint (one
+	// model on several brokers), each key also carries the row's address
+	shared := map[string]int{}
+	for _, r := range f.Rows {
+		shared[r.Model+"\x00"+r.Endpoint]++
+	}
 	for _, r := range f.Rows {
 		params := map[string]any{}
 		for k, v := range r.Params {
@@ -69,11 +76,12 @@ func TestBuiltinRowsGolden(t *testing.T) {
 			}
 			params[k] = x
 		}
-		// chat rows are keyed by the model; a row for another endpoint by
-		// "model endpoint"
 		key := r.Model
 		if r.Endpoint != "chat" {
 			key += " " + r.Endpoint
+		}
+		if shared[r.Model+"\x00"+r.Endpoint] > 1 {
+			key += " " + r.Address
 		}
 		if _, dup := got[key]; dup {
 			t.Fatalf("two built-in rows for %q", key)
@@ -2269,5 +2277,59 @@ func TestBuiltinBrokerTranslationsApply(t *testing.T) {
 		if (c.want == "") != (len(res.Changes) == 0) {
 			t.Errorf("%s: changes %+v", c.name, res.Changes)
 		}
+	}
+}
+
+// The second glm-5.3-flash broker (2026-12-17): its rules are the first row's
+// on every cell but seed and top_k on chat (its measurement did not settle
+// them, so they are not written); most cells were measured on it, three were
+// copied (see their sources). The statuses and limits are compared. This guards against the two rows drifting apart; it does not
+// show either is right (the golden file pins the cells). If either machine is
+// measured again with a different result, change this test with it.
+func TestBuiltinSecondFlashBroker(t *testing.T) {
+	rs, err := ParseRules(BuiltinRules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in2c := RowKey{Model: "glm-5.3-flash", Address: "0x2161583F7Ba3A01C011987e418f8cE957649348c"}
+	d44 := RowKey{Model: "glm-5.3-flash", Address: "0xd14B937aD1C5d944124717BDc8d1c6e8D675150E"}
+	notWritten := map[string]bool{"seed": true, "top_k": true}
+	params, _, _ := Catalog()
+	n := 0
+	for _, ep := range []Endpoint{EndpointChat, EndpointMessages} {
+		a, b := rs.ForRow(in2c, ep), rs.ForRow(d44, ep)
+		for param, info := range params {
+			for _, class := range info.Classes {
+				ga, gb := a.Lookup(param, class), b.Lookup(param, class)
+				if ep == EndpointChat && notWritten[param] {
+					if ga.Kind != StatusSupported || gb != unknown {
+						t.Errorf("chat %s %s: first row %+v, 44d %+v; want supported and not written", param, class, ga, gb)
+					}
+					continue
+				}
+				if ga != gb {
+					t.Errorf("%s %s %s: first row %+v, 44d %+v", ep, param, class, ga, gb)
+				}
+				if ga.Kind != StatusUnknown {
+					n++
+				}
+			}
+			if info.Limits {
+				la, oka := a.Limits(param)
+				lb, okb := b.Limits(param)
+				if oka != okb || la != lb {
+					t.Errorf("%s %s limits: first row %v %v, 44d %v %v", ep, param, la, oka, lb, okb)
+				}
+			}
+		}
+	}
+	if n < 30 {
+		t.Errorf("only %d written cells compared; the walk is not reaching the rows", n)
+	}
+	if got := rs.Lookup(d44, EndpointChat, "reasoning_effort", "minimal"); got.Kind != StatusTranslate {
+		t.Errorf("44d chat minimal: %+v, want the translation to low", got)
+	}
+	if got := rs.Lookup(d44, EndpointMessages, "thinking.type", "disabled"); got.Kind != StatusRejected {
+		t.Errorf("44d messages thinking disabled: %+v, want rejected", got)
 	}
 }
