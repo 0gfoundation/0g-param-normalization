@@ -17,8 +17,8 @@ router type-only signals for the sealed fields it routes on.
 | Category | When | Action |
 |---|---|---|
 | Translate | An equivalent spelling exists | Rewrite for the target upstream and report it |
-| Reject / avoid | Dropping it changes cost or output structure | Skip upstreams that can't serve it; fail before dispatch if none can |
-| Drop and notify | Sampling-only tweaks | Remove it, serve the request, report it |
+| Reject / avoid | Not taking effect makes the caller pay more or breaks what they asked for (thinking off, `stop`, JSON, tool calls, `n`) | Skip upstreams that can't serve it; fail before dispatch if none can |
+| Drop and notify | As the catalog judges it, not taking effect costs the caller nothing and breaks nothing they asked for (sampling, `service_tier`, `thinking.display`). A judgment, not a guarantee: a few values kept here can still cost somewhat more or go unheeded (for example `context_management`, whose ignored edits bill the full input past their trigger) | Remove it, serve the request, report it |
 
 Unknown parameters and values are treated as reject / avoid.
 

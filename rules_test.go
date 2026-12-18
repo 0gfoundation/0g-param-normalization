@@ -725,9 +725,9 @@ func TestFreeTextAllowsOrdinaryWriting(t *testing.T) {
 // the design (section 3): every parameter it names, in its category.
 func TestCatalogCoversDesignSection3(t *testing.T) {
 	want := map[Category][]string{
-		CategoryTranslate:   {"reasoning_effort", "reasoning.effort", "thinking.type", "thinking.budget_tokens", "thinking.display", "output_config.effort", "max_tokens", "max_completion_tokens", "max_output_tokens", "enable_thinking", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.reasoning_effort", "chat_template_kwargs.thinking", "chat_template_kwargs.thinking_budget", "thinking_budget"},
-		CategoryReject:      {"tools", "tool_choice", "response_format", "text.format", "stop", "stop_sequences", "logprobs", "top_logprobs", "n", "service_tier", "context_management", "output_config.format", "functions", "function_call", "web_search_options", "enable_search", "search_options", "mcp_servers", "container", "reasoning_split"},
-		CategoryDrop:        {"temperature", "top_p", "top_k", "frequency_penalty", "presence_penalty", "seed", "parallel_tool_calls", "include", "reasoning.summary", "truncation", "text.verbosity", "repetition_penalty", "min_p", "logit_bias", "chat_template_kwargs.clear_thinking", "chat_template_kwargs.preserve_thinking", "verbosity", "thinking.clear_thinking", "reasoning.generate_summary", "preserve_thinking"},
+		CategoryTranslate:   {"reasoning_effort", "reasoning.effort", "thinking.type", "thinking.budget_tokens", "output_config.effort", "max_tokens", "max_completion_tokens", "max_output_tokens", "enable_thinking", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.reasoning_effort", "chat_template_kwargs.thinking", "chat_template_kwargs.thinking_budget", "thinking_budget"},
+		CategoryReject:      {"tools", "tool_choice", "response_format", "text.format", "stop", "stop_sequences", "logprobs", "top_logprobs", "n", "output_config.format", "functions", "function_call", "web_search_options", "enable_search", "search_options", "mcp_servers", "container", "reasoning_split"},
+		CategoryDrop:        {"temperature", "top_p", "top_k", "frequency_penalty", "presence_penalty", "seed", "parallel_tool_calls", "include", "reasoning.summary", "truncation", "text.verbosity", "repetition_penalty", "min_p", "logit_bias", "chat_template_kwargs.clear_thinking", "chat_template_kwargs.preserve_thinking", "verbosity", "thinking.clear_thinking", "reasoning.generate_summary", "preserve_thinking", "service_tier", "context_management", "thinking.display"},
 		CategoryPassthrough: {"user", "store", "metadata", "prompt_cache_key", "safety_identifier", "cache_control"},
 	}
 	n := 0
@@ -771,7 +771,18 @@ func TestCategoryOfValue(t *testing.T) {
 		{"messages", ClassPresent, CategoryStructural, true},
 		{"reasoning_effort", "minimal", CategoryTranslate, true}, // the lowest level, not thinking off
 		{"thinking.display", "updates", CategoryDrop, true},
-		{"thinking.display", "omitted", CategoryReject, true},
+		{"thinking.display", "omitted", CategoryDrop, true}, // shown or not, thinking bills the same (K69)
+		{"thinking.display", "summarized", CategoryDrop, true},
+		{"thinking.display", "highlights", CategoryDrop, true},
+		{"service_tier", "flex", CategoryDrop, true}, // 0G never bills by tier (K68)
+		{"service_tier", "priority", CategoryDrop, true},
+		{"context_management", ClassPresent, CategoryDrop, true}, // K68, K72
+		{"response_format", "text", CategoryDrop, true},          // plain text asks for nothing
+		{"text.format", "text", CategoryDrop, true},
+		{"output_config.format", "text", CategoryDrop, true},
+		{"response_format", "json_object", CategoryReject, true}, // the JSON forms stay avoided
+		{"text.format", "json_schema", CategoryReject, true},
+		{"output_config.format", "json_schema_strict", CategoryReject, true},
 		{"thinking", "anything", CategoryContainer, true},
 		{"reasoning", "anything", CategoryContainer, true},
 		{"bogus", ClassPresent, "", false},

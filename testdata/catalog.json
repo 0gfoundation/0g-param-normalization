@@ -192,10 +192,10 @@
     }
   },
   "context_management": {
-    "category": "reject",
+    "category": "drop",
     "classes": {
       "present": {
-        "category": "reject"
+        "category": "drop"
       }
     }
   },
@@ -440,7 +440,7 @@
         "category": "reject"
       },
       "text": {
-        "category": "reject"
+        "category": "drop"
       }
     }
   },
@@ -734,7 +734,7 @@
         "category": "reject"
       },
       "text": {
-        "category": "reject"
+        "category": "drop"
       }
     }
   },
@@ -758,19 +758,19 @@
     }
   },
   "service_tier": {
-    "category": "reject",
+    "category": "drop",
     "classes": {
       "auto": {
-        "category": "reject"
+        "category": "drop"
       },
       "default": {
-        "category": "reject"
+        "category": "drop"
       },
       "flex": {
-        "category": "reject"
+        "category": "drop"
       },
       "priority": {
-        "category": "reject"
+        "category": "drop"
       }
     }
   },
@@ -814,7 +814,7 @@
         "category": "reject"
       },
       "text": {
-        "category": "reject"
+        "category": "drop"
       }
     }
   },
@@ -849,13 +849,13 @@
     }
   },
   "thinking.display": {
-    "category": "translate",
+    "category": "drop",
     "classes": {
       "highlights": {
         "category": "drop"
       },
       "omitted": {
-        "category": "reject"
+        "category": "drop"
       },
       "summarized": {
         "category": "drop"

@@ -4,9 +4,15 @@
 //
 // Every parameter value falls into one of three categories:
 //   - translate: an equivalent spelling exists; rewrite it for the target upstream;
-//   - reject / avoid: dropping it would change cost or output structure; skip
-//     upstreams that cannot serve it, and fail before dispatch if none can;
-//   - drop and notify: sampling-only tweaks; remove them and tell the caller.
+//   - reject / avoid: a value that, not taking effect, makes the caller pay
+//     more or breaks what they explicitly asked for (thinking off, stop, JSON,
+//     tool calls, n); skip upstreams that cannot serve it, and fail before
+//     dispatch if none can;
+//   - drop and notify: a value that, as the catalog judges it, not taking
+//     effect costs the caller nothing and breaks nothing they asked for
+//     (sampling, service_tier, thinking.display); remove it and tell the
+//     caller. This is a judgment, not a guarantee: a few values kept here can
+//     still cost somewhat more or go unheeded (see CategoryDrop).
 //
 // Two more categories are never judged: passthrough (user, store, metadata,
 // prompt_cache_key, safety_identifier, cache_control: forwarded as sent) and

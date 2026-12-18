@@ -1481,7 +1481,7 @@ func TestDecideMutationGaps(t *testing.T) {
 		{Value{Param: "tool_choice", Class: "auto"}, Drop, CategoryDrop, StatusRejected},        // auto: drop class
 		{Value{Param: "tool_choice", Class: "required"}, Avoid, CategoryReject, StatusRejected}, // the forcing forms: reject class
 		{Value{Param: "thinking.display", Class: "summarized"}, Drop, CategoryDrop, StatusIgnored},
-		{Value{Param: "thinking.display", Class: "omitted"}, Avoid, CategoryReject, StatusIgnored},
+		{Value{Param: "thinking.display", Class: "omitted"}, Drop, CategoryDrop, StatusIgnored},
 		{Value{Param: "tools", Class: ClassUnknown}, Avoid, CategoryReject, StatusUnknown},
 		{Value{Param: "tools", Class: "bogus"}, Avoid, CategoryReject, StatusUnknown}, // a class the parameter lacks
 		{Value{Param: "thinking", Class: ClassUnknown}, Avoid, CategoryReject, StatusUnknown},
