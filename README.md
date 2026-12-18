@@ -165,8 +165,9 @@ The data is JSON (`rules/builtin.json` is compiled in):
   SHA-256, for logs.
 - The built-in rules (`rules/builtin.json`) are the 0G Foundation broker
   rows of publicly listed models, keyed by address with no identity (as the
-  router stores broker rows): chat for all five, `/v1/messages` for the three
-  measured there (none serves `/v1/responses`). A translation written
+  router stores broker rows): chat for all five models, `/v1/messages` for
+  the three measured there, and a second glm-5.3-flash broker on both (none
+  serves `/v1/responses`). A translation written
   here is one the broker performs for its own row (D16) from its release that
   calls `NormalizeWithRules` (v0.4.0 or later); an older broker does not.
   The router judges broker rows only under enforce on a request with
