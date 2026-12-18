@@ -12,10 +12,18 @@ type Category string
 const (
 	// CategoryTranslate: an equivalent spelling exists; rewrite it.
 	CategoryTranslate Category = "translate"
-	// CategoryReject: dropping it would change cost, output structure or response
-	// structure; route around rows that cannot serve it, fail if none can.
+	// CategoryReject: a value the caller pays for or whose result they asked
+	// for: when it does not take effect the caller pays more (thinking they
+	// turned off, output past a stop) or gets what breaks an explicit request
+	// (no JSON, no tool call, one choice for n); route around rows that cannot
+	// serve it, fail if none can.
 	CategoryReject Category = "reject"
-	// CategoryDrop: dropping it leaves the request working; drop it and report it.
+	// CategoryDrop: when it does not take effect the caller, as the catalog
+	// judges it, neither pays more nor gets what breaks an explicit request
+	// (sampling, an upstream's speed tier, how thinking is shown); drop it and
+	// report it. This is a judgment, not a guarantee: a few values kept here
+	// can still cost somewhat more or go unheeded (verbosity "low",
+	// parallel_tool_calls false, logit_bias; context_management, see its entry).
 	CategoryDrop Category = "drop"
 	// CategoryPassthrough: unrelated to the upstream's capabilities; forwarded as
 	// sent and never judged.
@@ -60,7 +68,8 @@ type paramSpec struct {
 	// classCategory, when set for a value class, replaces category for it: a
 	// parameter can be translated as a whole yet have values that must be
 	// avoided when a row cannot serve them (design section 3: thinking off on a
-	// model that can only think).
+	// model that can only think), or avoided as a whole yet have values that
+	// ask for nothing and are dropped (tool_choice "auto", plain-text output).
 	classCategory map[string]Category
 	// classes are the value classes rules may give a status to. A parameter
 	// judged by presence alone has exactly ClassPresent; a passthrough
@@ -139,6 +148,10 @@ var reasoningEffort = paramSpec{
 // Output formats: JSON mode and strict schemas are judged apart (D5, D12).
 var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_schema_strict"}
 
+// Plain text is the default output: it asks for nothing (Classify leaves it
+// out), so it is drop class like any value whose absence costs nothing.
+var plainTextDropped = map[string]Category{"text": CategoryDrop}
+
 // catalog is the static parameter table (design section 3): the only
 // parameters, value classes and translations rule data may name. Changing it
 // changes what signed rules can express, so it lives in code and is reviewed.
@@ -184,7 +197,8 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // class: ?). The default tier asks for nothing, and "auto"
 // is what an upstream does when service_tier is not sent, so a request
 // sending either is classified as not sending service_tier. Only flex and
-// priority (billed differently) are judged as classes; any other value is ?.
+// priority (tiers the upstream bills apart; 0G does not) are judged as
+// classes, drop class like the parameter; any other value is ?.
 //
 // String values are compared as sent: Classify does not trim or fold case
 // ("HIGH" is no level), since an upstream may not. Normalize's own rewrite
@@ -254,8 +268,8 @@ var outputFormatClasses = []string{"text", "json_object", "json_schema", "json_s
 // inherit.
 //
 // Use CategoryOfValue, not CategoryOf, to decide: several parameters handle
-// some values apart from the parameter (thinking.display, tool_choice,
-// reasoning_effort none, the native switches' false).
+// some values apart from the parameter (tool_choice, reasoning_effort none,
+// the native switches' false, the output formats' plain text).
 //
 // The output cap (Ruleset.Limits) is one per row and is written on max_tokens
 // only, even for a row that rejects the max_tokens spelling itself (its status
@@ -303,16 +317,7 @@ var catalog = map[string]paramSpec{
 	// template's own enable_thinking switch, as for reasoning_effort.
 	"chat_template_kwargs.reasoning_effort": reasoningEffort,
 	"thinking.budget_tokens":                {category: CategoryTranslate, classes: present, translations: []string{"reasoning_effort", "output_config.effort", "thinking_budget"}, limits: true},
-	// thinking.display: "omitted" changes the response (no thinking text), so a
-	// row that cannot serve it is avoided; the other values only shape what is
-	// shown and are dropped (as the SGLang request profile does). Claude Code
-	// also sends updates / highlights. No translation is defined yet.
-	"thinking.display": {
-		category:      CategoryTranslate,
-		classCategory: map[string]Category{"omitted": CategoryReject, "summarized": CategoryDrop, "updates": CategoryDrop, "highlights": CategoryDrop},
-		classes:       []string{"summarized", "omitted", "updates", "highlights"},
-	},
-	"output_config.effort": {category: CategoryTranslate, classes: slices.Clone(ReasoningEffortLadder), translations: append([]string{"reasoning_effort", "thinking.budget_tokens"}, levelTranslations()...)},
+	"output_config.effort":                  {category: CategoryTranslate, classes: slices.Clone(ReasoningEffortLadder), translations: append([]string{"reasoning_effort", "thinking.budget_tokens"}, levelTranslations()...)},
 	// One output cap per row, whatever the spelling (D10, hongji A2): only
 	// max_tokens carries limits in rule data, and Limits answers the other
 	// spellings from it. Below a row's min is avoided; above its max, see the D10 note above the catalog.
@@ -325,9 +330,9 @@ var catalog = map[string]paramSpec{
 	// Only the forcing forms and none change what comes back; a row that
 	// ignores "auto" behaves as if it were sent.
 	"tool_choice":          {category: CategoryReject, classCategory: map[string]Category{"auto": CategoryDrop}, classes: []string{"none", "auto", "required", "function"}},
-	"response_format":      {category: CategoryReject, classes: outputFormatClasses},
-	"text.format":          {category: CategoryReject, classes: outputFormatClasses},                                                                            // Responses
-	"output_config.format": {category: CategoryReject, classes: outputFormatClasses},                                                                            // Anthropic structured outputs
+	"response_format":      {category: CategoryReject, classCategory: plainTextDropped, classes: outputFormatClasses},
+	"text.format":          {category: CategoryReject, classCategory: plainTextDropped, classes: outputFormatClasses},                                           // Responses
+	"output_config.format": {category: CategoryReject, classCategory: plainTextDropped, classes: outputFormatClasses},                                           // Anthropic structured outputs
 	"functions":            {category: CategoryReject, classes: present},                                                                                        // legacy Chat spelling of tools
 	"function_call":        {category: CategoryReject, classCategory: map[string]Category{"auto": CategoryDrop}, classes: []string{"none", "auto", "function"}}, // legacy tool_choice
 	// Provider-run tools in other spellings, avoided like tools "hosted".
@@ -335,17 +340,15 @@ var catalog = map[string]paramSpec{
 	"enable_search":      {category: CategoryReject, classes: present}, // Aliyun
 	"search_options":     {category: CategoryReject, classes: present}, // Aliyun
 	"mcp_servers":        {category: CategoryReject, classes: present}, // Anthropic
-	// MiniMax: moves thinking from inline text to reasoning_content, which
-	// changes the response structure (as thinking.display omitted does).
-	"reasoning_split":    {category: CategoryReject, classes: present},
-	"container":          {category: CategoryReject, classes: present}, // Anthropic code execution
-	"stop":               {category: CategoryReject, classes: present},
-	"stop_sequences":     {category: CategoryReject, classes: present}, // Anthropic (D8)
-	"logprobs":           {category: CategoryReject, classes: present},
-	"top_logprobs":       {category: CategoryReject, classes: present},
-	"n":                  {category: CategoryReject, classes: present},
-	"service_tier":       {category: CategoryReject, classes: []string{"auto", "default", "flex", "priority"}},
-	"context_management": {category: CategoryReject, classes: present},
+	// MiniMax: moves thinking from inline text to reasoning_content; ignored,
+	// the thinking lands in the answer text the caller asked to keep clean.
+	"reasoning_split": {category: CategoryReject, classes: present},
+	"container":       {category: CategoryReject, classes: present}, // Anthropic code execution
+	"stop":            {category: CategoryReject, classes: present},
+	"stop_sequences":  {category: CategoryReject, classes: present}, // Anthropic (D8)
+	"logprobs":        {category: CategoryReject, classes: present},
+	"top_logprobs":    {category: CategoryReject, classes: present},
+	"n":               {category: CategoryReject, classes: present},
 
 	// drop and notify
 	"temperature":                {category: CategoryDrop, classes: present},
@@ -365,6 +368,25 @@ var catalog = map[string]paramSpec{
 	"repetition_penalty":         {category: CategoryDrop, classes: present},
 	"min_p":                      {category: CategoryDrop, classes: present},
 	"logit_bias":                 {category: CategoryDrop, classes: present},
+	// An upstream's speed / price tier: 0G bills by its own price list and
+	// never reads it, so the caller pays the same whether it takes effect (K68).
+	// "auto" and "default" ask for nothing (Classify leaves them out).
+	"service_tier": {category: CategoryDrop, classes: []string{"auto", "default", "flex", "priority"}},
+	// Context editing (Anthropic's clearing of old tool results, ...; judged
+	// by name on every endpoint). Ignored, it bills no more output, but a
+	// conversation past the edit's trigger bills its full input, may overflow
+	// a context window it only fit with the clearing, and the response carries
+	// no report of applied edits. It is dropped rather than refused, these
+	// costs accepted (K68, K72, K81), because Claude Code sends it by default
+	// and refusing it would fail every row that is not Anthropic's.
+	"context_management": {category: CategoryDrop, classes: present},
+	// thinking.display only shapes what is shown: thinking is billed whether
+	// its text comes back or not, so a row that ignores "omitted" shows the
+	// thinking and charges nothing more (K69); where it puts that thinking is
+	// the row's own matter (reasoning_split asks for it apart from the
+	// answer). Every value is dropped where a row cannot serve it. Claude Code
+	// also sends updates / highlights.
+	"thinking.display": {category: CategoryDrop, classes: []string{"summarized", "omitted", "updates", "highlights"}},
 	// GLM template switches for earlier turns' thinking in the prompt.
 	"chat_template_kwargs.clear_thinking":    {category: CategoryDrop, classes: present},
 	"chat_template_kwargs.preserve_thinking": {category: CategoryDrop, classes: present},

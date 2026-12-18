@@ -187,7 +187,7 @@
       ]
     },
     "context_management": {
-      "category": "reject",
+      "category": "drop",
       "classes": [
         "present"
       ]
@@ -397,7 +397,10 @@
         "json_object",
         "json_schema",
         "json_schema_strict"
-      ]
+      ],
+      "class_category": {
+        "text": "drop"
+      }
     },
     "parallel_tool_calls": {
       "category": "drop",
@@ -651,7 +654,10 @@
         "json_object",
         "json_schema",
         "json_schema_strict"
-      ]
+      ],
+      "class_category": {
+        "text": "drop"
+      }
     },
     "safety_identifier": {
       "category": "passthrough"
@@ -669,7 +675,7 @@
       ]
     },
     "service_tier": {
-      "category": "reject",
+      "category": "drop",
       "classes": [
         "auto",
         "default",
@@ -705,7 +711,10 @@
         "json_object",
         "json_schema",
         "json_schema_strict"
-      ]
+      ],
+      "class_category": {
+        "text": "drop"
+      }
     },
     "text.verbosity": {
       "category": "drop",
@@ -734,19 +743,13 @@
       ]
     },
     "thinking.display": {
-      "category": "translate",
+      "category": "drop",
       "classes": [
         "summarized",
         "omitted",
         "updates",
         "highlights"
-      ],
-      "class_category": {
-        "highlights": "drop",
-        "omitted": "reject",
-        "summarized": "drop",
-        "updates": "drop"
-      }
+      ]
     },
     "thinking.type": {
       "category": "translate",
