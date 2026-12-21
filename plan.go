@@ -356,6 +356,15 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 		}
 		offWins(body, ep, decs)
 		for j, v := range cls.Values {
+			// Only where the rules say the row takes the value and ignores it: a
+			// row that refuses it refuses it without tools too, and one with no
+			// rule may (an OpenAI-style upstream refuses tool_choice without tools).
+			if (v.Param == "tool_choice" || v.Param == "function_call") && v.Class == "none" &&
+				decs[j].Do == Avoid && decs[j].Status.Kind == StatusIgnored && offersNoTools(cls) {
+				decs[j].Do, decs[j].Reason = Forward, "the request offers no tools: there is nothing to turn off"
+			}
+		}
+		for j, v := range cls.Values {
 			d := decs[j]
 			if toAdaptive && v.Param == "thinking.budget_tokens" && v.Class != ClassUnknown {
 				// Removed with the switch (Apply reports it dropped): whatever
@@ -538,6 +547,29 @@ func offWins(body []byte, ep Endpoint, decs []Decision) {
 // request's fault (no RejectError, which is a 400). The caller answers as for
 // rows it cannot use.
 var ErrNoValidRows = errors.New("paramnorm: no candidate row has a valid key")
+
+// toolSources are the parameters that offer the model tools, or a search or
+// sandbox an upstream may run as one.
+var toolSources = map[string]bool{
+	"tools": true, "functions": true, "mcp_servers": true, "container": true,
+	"web_search_options": true, "enable_search": true, "search_options": true,
+}
+
+// offersNoTools reports whether the request sends none of the parameters that
+// offer tools, and no field the catalog does not know (a stored prompt or
+// previous_response_id may bring tools). It reads the classification only:
+// tools declared inside a message, which no API documents, are not looked for.
+func offersNoTools(cls Classification) bool {
+	if len(cls.Unknown) > 0 {
+		return false
+	}
+	for _, v := range cls.Values {
+		if toolSources[v.Param] {
+			return false
+		}
+	}
+	return true
+}
 
 // refusedHolder handles the one body field that holds two judged values: on
 // /v1/messages, tool_choice carries disable_parallel_tool_use (the
