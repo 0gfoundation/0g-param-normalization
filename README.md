@@ -55,7 +55,10 @@ Rules record, per row and per parameter value, one of: supported, rejected,
 ignored (accepted, no effect), translate (to a translation defined in this
 library), or nothing (unknown: a drop-class value is forwarded as sent, and so is
 an output cap, whose fit the row's limits decide; any other is treated as refused). They come from collected
-provider capabilities, admission probes and human review.
+provider capabilities, admission probes and human review. One ignored value
+does not avoid a row: `tool_choice` (or `function_call`) `none` in a request
+that sends no `tools`, `functions`, search, MCP or `container` parameter and no field the
+catalog does not know, where there is nothing to turn off.
 
 The data is JSON (`rules/builtin.json` is compiled in):
 
