@@ -263,6 +263,12 @@ D16) change bodies the same way:
   limits the rules give, or on a row the plan avoids for its output cap, is not
   moved. Write this rule on `chat` entries only: nothing here checks it, and a
   `/v1/messages` upstream that takes `enabled` wants `budget_tokens` beside it);
+  and, on `/v1/chat/completions`, `stop_sequences` as `stop`, the same list (a
+  `stop` that is null or `[]` gives way to it, one with the same bytes is kept
+  in its place, any other holds; a value
+  that is not a string or a list of strings, none blank, stays as sent; under
+  `require_parameters` `Plan` avoids the row in both cases. Write this rule only
+  where the row's `stop` is supported: nothing here checks it);
 - off wins over a level: where the row needs the request's off written as its
   own switch, a level sent beside it (any spelling, whatever the rules say of
   it, also under `require_parameters`) is dropped and reported
@@ -287,8 +293,9 @@ D16) change bodies the same way:
   A level sent in more than one spelling is not written as another level
   (the spellings would disagree); written as `enable_thinking: true`, each
   spelling a rule translates is removed.
-- `thinking:adaptive` applies on `/v1/messages` only; on other endpoints
-  `Plan` avoids a row whose rule asks for it.
+- `thinking:adaptive` applies on `/v1/messages` only, and `stop_sequences` as
+  `stop` on `/v1/chat/completions` only; on other endpoints `Plan` avoids a row
+  whose rule asks for it.
 - `Plan` counts a row with a `Rewrite` decision as able to serve the value;
   `Apply` carries out only the translations above. Any other translation a
   rule names (other budget and level respellings, cap respellings) is not done:
