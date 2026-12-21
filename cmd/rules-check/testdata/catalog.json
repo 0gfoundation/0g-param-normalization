@@ -690,10 +690,18 @@
       ]
     },
     "stop_sequences": {
-      "category": "reject",
+      "category": "translate",
       "classes": [
         "present"
-      ]
+      ],
+      "class_category": {
+        "present": "reject"
+      },
+      "translations": {
+        "present": [
+          "stop"
+        ]
+      }
     },
     "store": {
       "category": "passthrough"

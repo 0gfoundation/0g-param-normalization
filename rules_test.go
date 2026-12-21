@@ -725,8 +725,8 @@ func TestFreeTextAllowsOrdinaryWriting(t *testing.T) {
 // the design (section 3): every parameter it names, in its category.
 func TestCatalogCoversDesignSection3(t *testing.T) {
 	want := map[Category][]string{
-		CategoryTranslate:   {"reasoning_effort", "reasoning.effort", "thinking.type", "thinking.budget_tokens", "output_config.effort", "max_tokens", "max_completion_tokens", "max_output_tokens", "enable_thinking", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.reasoning_effort", "chat_template_kwargs.thinking", "chat_template_kwargs.thinking_budget", "thinking_budget"},
-		CategoryReject:      {"tools", "tool_choice", "response_format", "text.format", "stop", "stop_sequences", "logprobs", "top_logprobs", "n", "output_config.format", "functions", "function_call", "web_search_options", "enable_search", "search_options", "mcp_servers", "container", "reasoning_split"},
+		CategoryTranslate:   {"reasoning_effort", "reasoning.effort", "thinking.type", "thinking.budget_tokens", "output_config.effort", "max_tokens", "max_completion_tokens", "max_output_tokens", "enable_thinking", "chat_template_kwargs.enable_thinking", "chat_template_kwargs.reasoning_effort", "chat_template_kwargs.thinking", "chat_template_kwargs.thinking_budget", "thinking_budget", "stop_sequences"},
+		CategoryReject:      {"tools", "tool_choice", "response_format", "text.format", "stop", "logprobs", "top_logprobs", "n", "output_config.format", "functions", "function_call", "web_search_options", "enable_search", "search_options", "mcp_servers", "container", "reasoning_split"},
 		CategoryDrop:        {"temperature", "top_p", "top_k", "frequency_penalty", "presence_penalty", "seed", "parallel_tool_calls", "include", "reasoning.summary", "truncation", "text.verbosity", "repetition_penalty", "min_p", "logit_bias", "chat_template_kwargs.clear_thinking", "chat_template_kwargs.preserve_thinking", "verbosity", "thinking.clear_thinking", "reasoning.generate_summary", "preserve_thinking", "service_tier", "context_management", "thinking.display"},
 		CategoryPassthrough: {"user", "store", "metadata", "prompt_cache_key", "safety_identifier", "cache_control"},
 	}
@@ -764,6 +764,7 @@ func TestCategoryOfValue(t *testing.T) {
 		{"tool_choice", "none", CategoryReject, true},
 		{"tool_choice", "auto", CategoryDrop, true},
 		{"stop", ClassPresent, CategoryReject, true},
+		{"stop_sequences", ClassPresent, CategoryReject, true}, // still avoided where a row cannot serve it
 		{"reasoning_effort", "High", "", false},
 		{"user", ClassPresent, CategoryPassthrough, true},
 		{"metadata", "anything", CategoryPassthrough, true},

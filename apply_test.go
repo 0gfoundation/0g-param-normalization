@@ -538,7 +538,8 @@ func TestApplyThinkingMode(t *testing.T) {
 // value is read, either changes the body and is reported, or leaves it as it
 // came and is reported skipped. Which ones apply is pinned here: levels;
 // thinking off written as another switch; thinking asked for written as
-// enable_thinking true; thinking enabled as adaptive on messages. Budget and
+// enable_thinking true; thinking enabled as adaptive on messages;
+// stop_sequences as stop on chat. Budget and
 // cap respellings are not carried out yet.
 func TestApplyEveryCatalogTranslation(t *testing.T) {
 	params, _, _ := Catalog()
@@ -611,6 +612,8 @@ func wantApplied(ep Endpoint, param, class, tr string) bool {
 		return true
 	case param == "thinking.budget_tokens" && tr == "thinking_budget":
 		return true
+	case param == "stop_sequences" && tr == "stop":
+		return true // on chat; Plan avoids the row elsewhere
 	case strings.HasPrefix(tr, TranslationThinkingModePrefix):
 		return ep == EndpointMessages && param == "thinking.type" && class == "enabled" && tr == TranslationThinkingModePrefix+"adaptive"
 	case tr == "enable_thinking" && !offClass(class):
@@ -640,6 +643,9 @@ func catalogValueBody(t *testing.T, param, class string) []byte {
 		v = false
 	case ClassPresent:
 		v = 1024
+		if param == "stop_sequences" {
+			v = []string{"x"}
+		}
 	}
 	m := map[string]any{"model": "m"}
 	if head, member, nested := strings.Cut(param, "."); nested {
@@ -1558,6 +1564,80 @@ func TestPlanOffWinsNotBesideUnreadThinking(t *testing.T) {
 			if d.OffWins || (d.Param == "reasoning_effort" && d.Do != Avoid) {
 				t.Errorf("%s: %+v", body, d)
 			}
+		}
+	}
+}
+
+// stop_sequences on chat, on a row that reads stop: the same list under the
+// name the row knows. A stop the caller also sent holds.
+func TestApplyStopSequencesAsStop(t *testing.T) {
+	const row = `{"identity":"a","model":"m","endpoint":"chat","params":{"stop":"supported","stop_sequences":"translate:stop"}}`
+	const moved = "stop_sequences:present->stop"
+	cases := []struct {
+		name, body, want string
+		changes          []string
+		skipped          int
+	}{
+		{"a list", `{"model":"m","stop_sequences":["7","<|b&>"],"max_tokens":9}`, `{"model":"m","max_tokens":9,"stop":["7","<|b&>"]}`, []string{moved}, 0},
+		{"a string", `{"model":"m","stop_sequences":"7"}`, `{"model":"m","stop":"7"}`, []string{moved}, 0},
+		{"stop null", `{"model":"m","stop":null,"stop_sequences":["7"]}`, `{"model":"m","stop":["7"]}`, []string{moved}, 0},
+		{"stop empty", `{"model":"m","stop":[ ],"stop_sequences":["7"]}`, `{"model":"m","stop":["7"]}`, []string{moved}, 0},
+		{"the same stop", `{"model":"m","stop":["7"],"stop_sequences":["7"]}`, `{"model":"m","stop":["7"]}`, []string{moved}, 0},
+		{"another stop holds", `{"model":"m","stop":["8"],"stop_sequences":["7"]}`, ``, nil, 1},
+		{"an empty string is a stop", `{"model":"m","stop":"","stop_sequences":["7"]}`, ``, nil, 1},
+		{"a number", `{"model":"m","stop_sequences":7}`, ``, nil, 1},
+		{"a list holding a number", `{"model":"m","stop_sequences":["7",7]}`, ``, nil, 1},
+		{"a blank string", `{"model":"m","stop_sequences":"\n"}`, ``, nil, 1},
+		{"a list holding a blank string", `{"model":"m","stop_sequences":["7"," \n"]}`, ``, nil, 1},
+		{"a list holding an empty string", `{"model":"m","stop_sequences":["","7"]}`, ``, nil, 1},
+		{"a stop with spaces around it", `{"model":"m","stop_sequences":[" 7"]}`, `{"model":"m","stop":[" 7"]}`, []string{moved}, 0},
+		{"a list holding null", `{"model":"m","stop_sequences":["7",null]}`, ``, nil, 1},
+		{"an object, beside an empty stop", `{"model":"m","stop":[],"stop_sequences":{}}`, ``, nil, 1},
+		{"nothing asked", `{"model":"m","stop_sequences":[]}`, ``, nil, 0},
+		{"null", `{"model":"m","stop_sequences":null,"stop":["8"]}`, ``, nil, 0},
+		{"stop alone", `{"model":"m","stop":["8"]}`, ``, nil, 0},
+	}
+	for _, c := range cases {
+		for _, opts := range []PlanOptions{{}, {RequireParameters: true}} {
+			r := planApply(t, row, EndpointChat, c.body, opts)
+			want := c.want
+			if want == "" {
+				want = c.body
+			}
+			// under require_parameters a value that cannot move avoids the row
+			skipped := c.skipped
+			if opts.RequireParameters {
+				skipped = 0
+			}
+			p, _ := Plan(mustParse(t, bundle(1, "", row)), []byte(c.body), EndpointChat, []RowKey{applyKey}, opts)
+			if servable := c.skipped == 0 || !opts.RequireParameters; p.Rows[0].Servable != servable {
+				t.Errorf("%s %+v: servable %v", c.name, opts, p.Rows[0].Servable)
+			}
+			if string(r.Body) != want || !reflect.DeepEqual(changeStrings(r), c.changes) || len(r.Skipped) != skipped {
+				t.Errorf("%s %+v: body %s changes %v skipped %v", c.name, opts, r.Body, changeStrings(r), skippedStrings(r))
+			}
+		}
+	}
+}
+
+// The translation is chat's: a rule that asks for it elsewhere avoids the row,
+// and a request sent there anyway goes as it came.
+func TestStopSequencesAsStopOnlyOnChat(t *testing.T) {
+	rs := mustParse(t, bundle(1, "", `{"identity":"a","model":"m","params":{"stop_sequences":"translate:stop"}}`))
+	body := []byte(`{"model":"m","stop_sequences":["7"]}`)
+	for _, ep := range []Endpoint{EndpointChat, EndpointMessages, EndpointResponses} {
+		p, err := Plan(rs, body, ep, []RowKey{applyKey}, PlanOptions{})
+		if want := ep == EndpointChat; p.Rows[0].Servable != want || (err == nil) != want {
+			t.Errorf("%s: servable %v, err %v", ep, p.Rows[0].Servable, err)
+		}
+		rp := p.Rows[0]
+		rp.Decisions = append([]Decision(nil), rp.Decisions...)
+		for i := range rp.Decisions {
+			rp.Decisions[i].Do = Rewrite
+		}
+		r, err := Apply(body, ep, rp)
+		if err != nil || r.Changed() != (ep == EndpointChat) {
+			t.Errorf("%s: Apply %s, err %v", ep, r.Body, err)
 		}
 	}
 }

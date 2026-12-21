@@ -218,8 +218,8 @@ type ApplyResult struct {
 	// member a translation removed with it); To, for a
 	// rewrite, is what it became: a level ("high"), a switch written off
 	// or on ("enable_thinking:off", "enable_thinking:on"), a mode
-	// ("adaptive"), or the budget's other name
-	// ("thinking_budget"). Report them to the
+	// ("adaptive"), or the value's other name
+	// ("thinking_budget", "stop"). Report them to the
 	// client (D15).
 	Changes []Change
 	// Skipped are Rewrite decisions not applied, their values sent as they
@@ -227,8 +227,9 @@ type ApplyResult struct {
 	// then not touched at all, drops included); otherwise a translation
 	// Apply does not carry out (only levels, a thinking
 	// switch written as another off, thinking asked for written as
-	// enable_thinking true, thinking enabled as adaptive, and
-	// thinking.budget_tokens as thinking_budget are),
+	// enable_thinking true, thinking enabled as adaptive,
+	// thinking.budget_tokens as thinking_budget, and stop_sequences as stop
+	// are),
 	// a target the request already sends with another value, an off the
 	// request contradicts elsewhere (as Plan classified the request's other
 	// values: a level that is not off (only where Plan did not mark it
@@ -301,8 +302,8 @@ func offClass(class string) bool {
 // applies only translations whose result is certain: a level to another
 // level, thinking off written as another switch (D9: off only ever becomes
 // another off), thinking asked for written as enable_thinking true (on only
-// ever becomes another on), thinking enabled as adaptive on messages, and a
-// budget under the row's own name.
+// ever becomes another on), thinking enabled as adaptive on messages, a
+// budget under the row's own name, and stop_sequences as stop on chat.
 // Anything else is left as sent (false). A target the request already sends
 // is not overwritten: if it already says the same, the source is just
 // removed; if it says something else, nothing changes (the caller's
@@ -330,6 +331,9 @@ func (doc *jsonDoc) translate(ep Endpoint, d Decision, all []Decision) (string, 
 	}
 	if respellsBudget(d) {
 		return doc.translateBudget(src, d, all)
+	}
+	if d.Param == "stop_sequences" && t == "stop" {
+		return t, ep == EndpointChat && doc.stopSequencesAsStop(src)
 	}
 	if !offClass(d.Class) {
 		return doc.translateThinkingOn(src, d, all)
@@ -456,6 +460,38 @@ func (doc *jsonDoc) rename(src, target string) bool {
 	}
 	doc.del(src)
 	return true
+}
+
+// stopSequencesAsStop moves stop_sequences to stop, chat's name for the same
+// list. A stop that asks for nothing (null, []) gives way to it. Left as sent:
+// a value that is not a string or a list of strings, or holds a blank one (an
+// upstream that ignored it as stop_sequences may refuse the request over it as
+// stop: Anthropic takes no blank stop), and one sent
+// beside a stop that is not the same bytes (that stop holds); under
+// require_parameters Plan avoids the row for both.
+//
+// Rules should ask for it only where they call stop supported (nothing checks
+// it): the value then goes by the row's stop.
+func (doc *jsonDoc) stopSequencesAsStop(src string) bool {
+	v, _ := doc.get(src)
+	var one string
+	list := []*string{&one}
+	if json.Unmarshal(v, &one) != nil && json.Unmarshal(v, &list) != nil {
+		return false
+	}
+	if slices.ContainsFunc(list, func(s *string) bool { return s == nil || strings.TrimSpace(*s) == "" }) {
+		return false
+	}
+	if t, ok := doc.get("stop"); ok && noOp("stop", t) {
+		doc.del("stop")
+	}
+	return doc.rename(src, "stop")
+}
+
+// canMoveStopSequences reports whether Apply would move body's stop_sequences to stop.
+func canMoveStopSequences(body []byte) bool {
+	doc, err := parseDoc(body)
+	return err == nil && doc.stopSequencesAsStop("stop_sequences")
 }
 
 // translateThinkingOn writes a value that asks for thinking as the row's own

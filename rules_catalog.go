@@ -345,10 +345,12 @@ var catalog = map[string]paramSpec{
 	"reasoning_split": {category: CategoryReject, classes: present},
 	"container":       {category: CategoryReject, classes: present}, // Anthropic code execution
 	"stop":            {category: CategoryReject, classes: present},
-	"stop_sequences":  {category: CategoryReject, classes: present}, // Anthropic (D8)
-	"logprobs":        {category: CategoryReject, classes: present},
-	"top_logprobs":    {category: CategoryReject, classes: present},
-	"n":               {category: CategoryReject, classes: present},
+	// Anthropic (D8). Sent on chat by a caller that knows the Messages name, it
+	// is the same request as stop: a chat row that reads stop takes it as that.
+	"stop_sequences": {category: CategoryTranslate, classCategory: map[string]Category{ClassPresent: CategoryReject}, classes: present, translations: []string{"stop"}},
+	"logprobs":       {category: CategoryReject, classes: present},
+	"top_logprobs":   {category: CategoryReject, classes: present},
+	"n":              {category: CategoryReject, classes: present},
 
 	// drop and notify
 	"temperature":                {category: CategoryDrop, classes: present},

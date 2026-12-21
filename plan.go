@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Disposition is what to do with one value on one row.
@@ -220,9 +221,9 @@ func isOutputCap(param string) bool {
 // in ApplyResult.Skipped (a translation it does not write, such as thinking
 // on to a switch other than enable_thinking, a budget to a level, or between max_tokens and
 // max_completion_tokens; an off the request contradicts elsewhere; see
-// Skipped). Two such translations Plan turns into Avoid instead, because the
+// Skipped). Three such translations Plan turns into Avoid instead, because the
 // value would reach the row as sent: a thinking-mode translation outside
-// messages, and thinking.type between_tools.
+// messages, thinking.type between_tools, and stop_sequences to stop outside chat.
 //
 // Off wins over a level: where the row needs the request's off written as its
 // own switch, a level sent beside it is dropped, whatever the rules say of it
@@ -310,6 +311,8 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 		budget *Value
 	}
 	fits := make([]capFit, len(rows))
+	// The same for every row, and it parses the body: asked once, if at all.
+	canMoveStop := sync.OnceValue(func() bool { return canMoveStopSequences(body) })
 	for i, row := range rows {
 		if !row.Valid() {
 			res.Rows = append(res.Rows, RowPlan{Row: row, InvalidKey: true})
@@ -327,6 +330,16 @@ func Plan(rs *Ruleset, body []byte, ep Endpoint, rows []RowKey, opts PlanOptions
 				// Apply writes a thinking mode on messages only: elsewhere the
 				// value would go as sent, which the row's rules say it cannot take.
 				decs[j].Do, decs[j].Reason = Avoid, "a thinking-mode translation applies on messages only"
+			}
+			if ep != EndpointChat && v.Param == "stop_sequences" && decs[j].Do == Rewrite {
+				// stop is a chat field: elsewhere Apply leaves the value as sent,
+				// which the row's rules say it cannot take.
+				decs[j].Do, decs[j].Reason = Avoid, "stop_sequences becomes stop on chat only"
+			}
+			if opts.RequireParameters && v.Param == "stop_sequences" && decs[j].Do == Rewrite && !canMoveStop() {
+				// Apply would leave it as sent and the row would drop it: without
+				// require_parameters the caller's stop holds, with it nothing is lost.
+				decs[j].Do, decs[j].Reason = Avoid, "stop_sequences cannot become stop: stop is sent with other bytes, or it is not a list of non-blank strings (require_parameters)"
 			}
 			if v.Param == "thinking.type" && v.Class == "between_tools" && decs[j].Do == Rewrite {
 				// Apply does not carry out this translation (between_tools is

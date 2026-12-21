@@ -783,10 +783,13 @@
     }
   },
   "stop_sequences": {
-    "category": "reject",
+    "category": "translate",
     "classes": {
       "present": {
-        "category": "reject"
+        "category": "reject",
+        "translations": [
+          "stop"
+        ]
       }
     }
   },
